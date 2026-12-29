@@ -93,6 +93,8 @@
         <div class="form-actions"><button class="btn" type="submit"><x-icon name="file" /> Bilan PDF</button></div>
     </form>
 
+    @include('_statement-pdf', ['accounts' => $statementAccounts])
+
     <div class="card">
         <div class="card-head"><h2>Bilans de chaque semaine</h2><span class="small muted">faits chaque lundi matin</span></div>
         @if ($weeks->isEmpty())

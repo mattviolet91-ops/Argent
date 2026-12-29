@@ -59,13 +59,17 @@
         </a>
     @endif
 
+    @if ($latest->isNotEmpty())
+        <a class="statement-shortcut" href="{{ route('import.create') }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>{{ $lastStatement ? 'Dernier relevé mis le '.$lastStatement->format('d/m/Y') : 'Toutes les opérations du mois d\'un coup' }}</small></span></a>
+    @endif
+
     @if ($totals['income'] === 0 && $totals['expense'] === 0 && $latest->isEmpty())
         <div class="card getting-started" style="margin-bottom:1rem">
             <h2>Bienvenue dans votre app Argent</h2>
             <p class="muted">Ajoutez une dépense avec le bouton « + Ajouter », importez un relevé de votre banque, ou réglez le solde de vos comptes.</p>
             <div class="money-actions">
                 <button class="btn" type="button" data-open-sheet="money-add"><x-icon name="plus" /> Ajouter</button>
-                <a class="btn btn-secondary" href="{{ route('import.create') }}"><x-icon name="upload" /> Importer un relevé</a>
+                <a class="btn btn-secondary" href="{{ route('import.create') }}"><x-icon name="upload" /> Mettre un relevé PDF</a>
                 <a class="btn btn-secondary" href="{{ route('accounts.index') }}"><x-icon name="wallet" /> Mes comptes</a>
             </div>
         </div>

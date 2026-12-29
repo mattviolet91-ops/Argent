@@ -42,6 +42,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/comptes', [Controllers\AccountController::class, 'index'])->name('accounts.index');
         Route::post('/comptes', [Controllers\AccountController::class, 'store'])->name('accounts.store');
+        Route::get('/comptes/releve', [Controllers\AccountController::class, 'statement'])->middleware('throttle:20,1')->name('accounts.statement');
         Route::get('/comptes/{account}', [Controllers\AccountController::class, 'show'])->whereNumber('account')->name('accounts.show');
         Route::put('/comptes/{account}', [Controllers\AccountController::class, 'update'])->whereNumber('account')->name('accounts.update');
         Route::delete('/comptes/{account}', [Controllers\AccountController::class, 'destroy'])->whereNumber('account')->name('accounts.destroy');

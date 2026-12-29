@@ -45,11 +45,12 @@ class MoneyImportService
      */
     public function parse(string $content, string $password = ''): array
     {
-        $this->pdfIssue = null;
+        $this->pdfIssue = $this->pdfCheck = null;
         $this->pdfReport = [];
-        // Relevé PDF (celui envoyé par la banque chaque mois).
-        if (str_starts_with(ltrim(substr($content, 0, 1024)), '%PDF')) {
-            return array_slice($this->parsePdf($content, $password), 0, self::MAX_ROWS);
+        // Relevé PDF (celui envoyé par la banque chaque mois) ; quelques octets avant « %PDF » sont tolérés.
+        $start = strpos(substr($content, 0, 1024), '%PDF-');
+        if ($start !== false) {
+            return array_slice($this->parsePdf(substr($content, $start), $password), 0, self::MAX_ROWS);
         }
         $content = $this->toUtf8($content);
 
@@ -284,6 +285,14 @@ class MoneyImportService
     public ?string $pdfIssue = null;
 
     /**
+     * Contrôle du dernier relevé PDF avec ses propres soldes : « ok » (ancien solde +
+     * opérations = nouveau solde, au centime) ou « gap » (écart). null : pas de solde trouvé.
+     *
+     * @var array{status: string, gap: int, open: ?int, close: ?int, close_on: ?string, fixed: int}|null
+     */
+    public ?array $pdfCheck = null;
+
+    /**
      * Ce qui a été vu dans le dernier relevé PDF, sans montant ni libellé (pour le dépannage).
      *
      * @var array<string, mixed>
@@ -395,12 +404,178 @@ class MoneyImportService
         if (count($fromText) > max(1.5 * count($rows), count($rows) + 2)) {
             $rows = $fromText;
         }
+        $rows = $this->pdfVerify($rows, $lines, $endDate);
         if ($rows === []) {
             $this->pdfIssue = 'layout';
             $this->pdfReport['shapes'] = $this->pdfShapes($lines, $fullText);
         }
 
         return $rows;
+    }
+
+    /**
+     * Contrôle des opérations avec les soldes écrits sur le relevé : colonne « Solde » de
+     * chaque ligne, ou ancien et nouveau solde. Si tout tombe juste, plus rien n'est à
+     * deviner ; si une seule opération au sens incertain explique l'écart, elle est retournée.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<array{y: float, page: int, items: list<array{0: float, 1: string}>}>  $lines
+     * @return list<array{date: string, label: string, amount: int, fitid: null, guessed: bool}>
+     */
+    private function pdfVerify(array $rows, array $lines, Carbon $endDate): array
+    {
+        $done = fn (array $rows) => array_map(fn ($r) => array_diff_key($r, ['sure' => 1, 'balance' => 1]), $rows);
+        if ($rows === []) {
+            return [];
+        }
+        $rows = $this->pdfVerifyColumn($rows);
+        $balances = $this->pdfBalances($lines, $endDate);
+        [$open, $close] = $this->pdfOpenClose($balances);
+        $sum = array_sum(array_column($rows, 'amount'));
+        if ($open === null || $close === null) {
+            return $done($rows);
+        }
+
+        $fixed = 0;
+        $matches = fn (int $total) => collect($balances)->contains(fn ($a, $i) => collect($balances)->contains(fn ($b, $j) => $i !== $j && $b['amount'] === $a['amount'] + $total));
+        if (! $matches($sum)) {
+            // Écart : le double d'une opération (ou de deux) comptée dans le mauvais sens ?
+            $gap = $close['amount'] - $open['amount'] - $sum;
+            $unsure = array_filter($rows, fn ($r) => ! $r['sure']);
+            $wrong = $gap % 2 === 0 ? $this->pdfWrongWay(array_map(fn ($r) => $r['amount'], $unsure), intdiv(-$gap, 2)) : [];
+            foreach ($wrong as $index) {
+                $rows[$index]['amount'] = -$rows[$index]['amount'];
+            }
+            $fixed = count($wrong);
+            $sum = array_sum(array_column($rows, 'amount'));
+        }
+        $ok = $matches($sum);
+        $this->pdfCheck = [
+            'status' => $ok ? 'ok' : 'gap', 'gap' => $ok ? 0 : $close['amount'] - $open['amount'] - $sum,
+            'open' => $open['amount'], 'close' => $close['amount'], 'close_on' => $close['on'], 'fixed' => $fixed,
+        ];
+
+        return $done($ok ? array_map(fn ($r) => ['guessed' => false] + $r, $rows) : $rows);
+    }
+
+    /**
+     * Relevé avec le solde après chaque opération : d'une ligne à l'autre, il donne le sens.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function pdfVerifyColumn(array $rows): array
+    {
+        $n = count($rows);
+        if ($n < 3 || in_array(null, array_column($rows, 'balance'), true) || count(array_column($rows, 'balance')) < $n) {
+            return $rows;
+        }
+        // Du plus ancien au plus récent (la ligne d'avant est au-dessus), ou l'inverse.
+        foreach ([-1, 1] as $before) {
+            $signed = $rows;
+            for ($i = 0; $i < $n; $i++) {
+                $previous = $rows[$i + $before]['balance'] ?? null;
+                if ($previous === null) {
+                    continue;
+                }
+                $move = $rows[$i]['balance'] - $previous;
+                if (abs($move) !== abs($rows[$i]['amount'])) {
+                    continue 2;
+                }
+                $signed[$i] = ['amount' => $move, 'sure' => true, 'guessed' => false] + $rows[$i];
+            }
+            $latest = $before === -1 ? $rows[$n - 1] : $rows[0];
+            $this->pdfCheck = ['status' => 'ok', 'gap' => 0, 'open' => null, 'close' => $latest['balance'], 'close_on' => $latest['date'], 'fixed' => 0];
+
+            return $signed;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Les soldes écrits sur le relevé (« Ancien solde créditeur au 30/09 : 812,44 »).
+     *
+     * @return list<array{amount: int, on: ?string, text: string}>
+     */
+    private function pdfBalances(array $lines, Carbon $endDate): array
+    {
+        $found = [];
+        $columns = null;
+        foreach ($lines as $line) {
+            $index = $this->pdfAmountIndex($line['items'], 0);
+            if ($index === null) {
+                $columns = $this->pdfColumns($line['items']) ?? $columns;
+
+                continue;
+            }
+            $text = Str::of(implode(' ', array_column($line['items'], 1)))->ascii()->lower()->value();
+            if (! preg_match('/\bsolde\b/', $text) || preg_match('/\b(moyen|autoris|franc|decouvert)/', $text)) {
+                continue;
+            }
+            $item = $line['items'][$index];
+            $sign = $this->pdfSign($item[1], '') ?? match (true) {
+                str_contains($text, 'debiteur') => -1,
+                str_contains($text, 'crediteur') || $columns === null => 1,
+                // Négatif seulement s'il est vraiment écrit dans la colonne Débit (pas sous le tableau).
+                default => abs($this->pdfCenter($item) - $columns['debit']) < min(40, abs($this->pdfCenter($item) - $columns['credit'])) ? -1 : 1,
+            };
+            $on = null;
+            if (preg_match('/\b(\d{2})[\/.](\d{2})(?:[\/.](\d{4}|\d{2}))?\b/', $text, $d)) {
+                $on = $this->pdfDate((int) $d[1], (int) $d[2], isset($d[3]) ? (int) $d[3] : null, $endDate);
+            }
+            $found[] = ['amount' => $sign * abs((int) $this->amount($item[1])), 'on' => $on, 'text' => $text];
+        }
+
+        return $found;
+    }
+
+    /** @return array{0: ?array{amount: int, on: ?string}, 1: ?array{amount: int, on: ?string}} ancien et nouveau solde */
+    private function pdfOpenClose(array $balances): array
+    {
+        if (count($balances) < 2) {
+            return [null, null];
+        }
+        $all = collect($balances);
+        $open = $all->first(fn ($b) => preg_match('/ancien|precedent|initial|anterieur|debut/', $b['text']));
+        $close = $all->last(fn ($b) => preg_match('/nouveau|final|\bfin\b/', $b['text']));
+        $dated = $all->whereNotNull('on')->sortBy('on');
+        if ($dated->pluck('on')->unique()->count() > 1) {
+            $open ??= $dated->first();
+            $close ??= $dated->last();
+        }
+        $open ??= $all->first();
+        $close ??= $all->last();
+
+        return $open === $close ? [null, null] : [$open, $close];
+    }
+
+    /**
+     * L'opération (ou les deux) dont le total fait exactement $total ; rien s'il y a plusieurs réponses possibles.
+     *
+     * @param  array<int, int>  $amounts
+     * @return list<int>
+     */
+    private function pdfWrongWay(array $amounts, int $total): array
+    {
+        $single = array_keys($amounts, $total, true);
+        if ($single !== []) {
+            return count($single) === 1 ? $single : [];
+        }
+        $pairs = [];
+        $keys = array_keys($amounts);
+        foreach ($keys as $k => $i) {
+            foreach (array_slice($keys, $k + 1) as $j) {
+                if ($total === $amounts[$i] + $amounts[$j]) {
+                    $pairs[] = [$i, $j];
+                    if (count($pairs) > 1) {
+                        return [];
+                    }
+                }
+            }
+        }
+
+        return $pairs[0] ?? [];
     }
 
     /**
@@ -493,6 +668,7 @@ class MoneyImportService
             $result[] = [
                 'date' => $full, 'before' => [], 'label' => $label, 'after' => [],
                 'raw' => $amountItem[1], 'center' => $this->pdfCenter($amountItem), 'columns' => $columns,
+                'balance' => $this->pdfRowBalance($items, $amountIndex),
                 'y' => $line['y'], 'page' => $line['page'], 'x' => $labelItems !== [] ? $labelItems[0][0] : null,
             ];
         }
@@ -525,24 +701,33 @@ class MoneyImportService
             if ($sign === null && $row['columns']) {
                 $sign = abs($row['center'] - $row['columns']['credit']) < abs($row['center'] - $row['columns']['debit']) ? 1 : -1;
             }
-            $rows[] = ['date' => $row['date'], 'label' => $label, 'raw' => $row['raw'], 'sign' => $sign];
+            $rows[] = ['date' => $row['date'], 'label' => $label, 'raw' => $row['raw'], 'sign' => $sign, 'balance' => $row['balance']];
         }
 
         return $this->pdfSignedRows($rows);
+    }
+
+    /** Solde écrit au bout de la ligne, après le montant de l'opération. */
+    private function pdfRowBalance(array $items, int $amountIndex): ?int
+    {
+        $index = $this->pdfAmountIndex($items, $amountIndex + 1);
+
+        return $index === null ? null : $this->amount($items[$index][1]);
     }
 
     /**
      * Montants sans signe : si le relevé marque ses sorties d'un « − », ce sont des entrées ;
      * sinon le libellé décide (pdfRow).
      *
-     * @param  list<array{date: string, label: string, raw: string, sign: ?int}>  $rows
-     * @return list<array{date: string, label: string, amount: int, fitid: null, guessed: bool}>
+     * @param  list<array{date: string, label: string, raw: string, sign: ?int, balance?: ?int}>  $rows
+     * @return list<array{date: string, label: string, amount: int, fitid: null, guessed: bool, sure: bool, balance: ?int}>
      */
     private function pdfSignedRows(array $rows): array
     {
         $marked = in_array(-1, array_column($rows, 'sign'), true) && ! in_array(1, array_column($rows, 'sign'), true);
 
-        return array_map(fn ($row) => $this->pdfRow($row['date'], $row['label'], $row['raw'], $row['sign'] ?? ($marked ? 1 : null)), $rows);
+        return array_map(fn ($row) => $this->pdfRow($row['date'], $row['label'], $row['raw'], $row['sign'] ?? ($marked ? 1 : null))
+            + ['sure' => $row['sign'] !== null, 'balance' => $row['balance'] ?? null], $rows);
     }
 
     /**

@@ -45,6 +45,10 @@
         </div>
     @endif
 
+    @unless ($account->isDebt())
+        <a class="statement-shortcut" href="{{ route('import.create', ['compte' => $account->id]) }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>Les opérations de la banque pour ce compte</small></span></a>
+    @endunless
+
     <div class="card">
         <div class="card-head"><h2>Derniers mouvements</h2><a class="small" href="{{ route('transactions.index', ['compte' => $account->id, 'periode' => 'tout']) }}">Tous ({{ $count }})</a></div>
         @if ($latest->isEmpty())
@@ -57,6 +61,8 @@
             </ul>
         @endif
     </div>
+
+    @include('_statement-pdf')
 
     <details class="card" @if ($errors->any()) open @endif>
         <summary><strong>Modifier le compte</strong></summary>

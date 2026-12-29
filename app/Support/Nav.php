@@ -36,7 +36,7 @@ final class Nav
                 ['afford', 'Puis-je me le permettre ?', 'help', 'afford'],
             ],
             'Outils' => [
-                ['import.create', 'Importer un relevé', 'upload', 'import.*'],
+                ['import.create', 'Relevés PDF', 'upload', 'import.*'],
                 ['settings', 'Réglages', 'settings', 'settings*'],
             ],
         ];

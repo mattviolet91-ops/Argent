@@ -114,3 +114,22 @@
     });
   });
 })();
+
+// Choix d'un relevé : le nom des fichiers choisis à la place du bouton gris du navigateur.
+(function () {
+  'use strict';
+  document.querySelectorAll('[data-file-pick]').forEach(function (box) {
+    var input = box.querySelector('input[type="file"]');
+    var title = box.querySelector('[data-file-title]');
+    var names = box.querySelector('[data-file-names]');
+    var texts = [title.textContent, names.textContent];
+    var show = function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      box.classList.toggle('is-picked', files.length > 0);
+      title.textContent = files.length ? (files.length > 1 ? files.length + ' relevés choisis' : 'Relevé choisi') : texts[0];
+      names.textContent = files.length ? files.map(function (f) { return f.name; }).join(', ') : texts[1];
+    };
+    input.addEventListener('change', show);
+    show();
+  });
+})();

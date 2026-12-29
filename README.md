@@ -23,6 +23,9 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   ré-imprimés en PDF), CSV ou OFX, plusieurs d'un coup (doublons écartés, même si les
   relevés se recouvrent), catégories apprises. Relevé non reconnu : la raison, et des
   détails techniques sans montant ni libellé à transmettre.
+  Contrôle au centime avec les soldes du relevé (ancien + opérations = nouveau, ou solde
+  de chaque ligne) : sens corrigé, écart signalé, solde du compte calable sur la banque.
+- Relevé d'un compte en PDF, d'un mois à un autre, avec le solde après chaque opération.
 - Chantier choisi à l'import du relevé, ligne par ligne ou d'un coup sur toutes les
   sorties pro cochées (nouveau chantier créé en tapant son nom).
 - Classement perso / pro de chaque opération : à l'import (proposition d'après vos

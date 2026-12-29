@@ -3,18 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ReadsMoneyInput;
+use App\Http\Controllers\Concerns\SendsPdf;
 use App\Models\MoneyAccount;
+use App\Services\ActivityLogger;
 use App\Services\MoneyAlertService;
+use App\Services\MoneyMonthReportService;
 use App\Services\MoneyStatsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /** Comptes (courant, livret, espèces…) perso et pro, avec leur solde. */
 class AccountController extends Controller
 {
-    use ReadsMoneyInput;
+    use ReadsMoneyInput, SendsPdf;
 
     public function index(MoneyStatsService $stats): View
     {
@@ -66,6 +72,21 @@ class AccountController extends Controller
             'latest' => $account->transactions()->with('category')->latest('occurred_on')->latest('id')->limit(15)->get(),
             'count' => $account->transactions()->count(),
         ]);
+    }
+
+    /** Relevé d'un compte en PDF, d'un mois à un autre : ?compte=1&du=2026-09&au=2026-11. */
+    public function statement(Request $request, MoneyMonthReportService $reports): Response
+    {
+        $account = MoneyAccount::query()->findOrFail($request->integer('compte'));
+        $month = fn (string $key) => preg_match('/^(20\d{2})-(0[1-9]|1[0-2])$/', (string) $request->query($key), $m)
+            ? Carbon::create((int) $m[1], (int) $m[2], 1)->startOfDay() : today()->startOfMonth();
+        // « De » et « À » inversés : remis dans l'ordre.
+        [$from, $to] = [$month('du')->min($month('au')), $month('du')->max($month('au'))->endOfMonth()->startOfDay()->min(today())];
+        abort_if($from->isAfter(today()), 404);
+        ActivityLogger::log('argent.pdf', 'Relevé PDF du compte « '.$account->name.' » téléchargé');
+        $name = 'releve-'.(Str::slug($account->name) ?: 'compte').'-'.$from->format('Y-m').($from->isSameMonth($to) ? '' : '-a-'.$to->format('Y-m')).'.pdf';
+
+        return $this->pdfResponse($reports->statement($account, $from, $to), $name, $request->boolean('telecharger'));
     }
 
     public function update(Request $request, MoneyAccount $account): RedirectResponse

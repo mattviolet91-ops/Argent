@@ -386,7 +386,7 @@ class MoneyAdvisorService
                 $this->add($advice, 'saving', 'warning', 'Aucune rentrée perso enregistrée',
                     'Ces derniers mois, l\'app voit '.$this->m($f['spend']).' de dépenses perso par mois mais aucune rentrée sur vos comptes perso.',
                     'Sans vos rentrées perso (ce que vous vous versez depuis le compte pro, salaire, aides), le conseiller ne peut pas calculer ce que vous mettez de côté.',
-                    'Importez les relevés du compte perso, ou notez les virements du compte pro vers le compte perso.', null, route('import.create'), 'Importer un relevé');
+                    'Importez les relevés du compte perso, ou notez les virements du compte pro vers le compte perso.', null, route('import.create'), 'Mettre un relevé PDF');
             }
 
             return null;
@@ -1006,14 +1006,14 @@ class MoneyAdvisorService
         if ($last === null) {
             $this->add($advice, 'start', 'warning', 'Importez vos relevés pour commencer',
                 'Le conseiller a besoin d\'au moins un mois de mouvements pour faire votre bilan.', 'Les conseils viennent de vos vrais chiffres : plus il y a d\'historique (3 mois idéalement), plus ils sont justes.',
-                'Importez les relevés PDF des 3 derniers mois de chaque compte.', null, route('import.create'), 'Importer un relevé');
+                'Importez les relevés PDF des 3 derniers mois de chaque compte.', null, route('import.create'), 'Mettre un relevé PDF');
 
             return;
         }
         if (Carbon::parse($last)->lt(today()->subDays(21))) {
             $this->add($advice, 'stale', 'info', 'Derniers mouvements le '.Carbon::parse($last)->format('d/m'),
                 'Rien n\'a été importé ou noté depuis : le bilan risque de ne pas refléter la situation actuelle.', 'Un bilan à jour, c\'est un relevé importé chaque mois.',
-                'Importez votre dernier relevé.', null, route('import.create'), 'Importer un relevé');
+                'Importez votre dernier relevé.', null, route('import.create'), 'Mettre un relevé PDF');
         }
         $pending = ClassifyController::pending()->count();
         if ($pending > 0) {

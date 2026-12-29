@@ -14,6 +14,8 @@ use App\Services\MoneyImportService;
 use App\Services\Settings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -50,14 +52,12 @@ class ImportController extends Controller
         $request->validate([
             'account_id' => ['required', 'integer', Rule::exists('money_accounts', 'id')],
             'files_count' => ['integer', 'min:1', 'max:24'],
-            'files.*' => ['file', 'max:8192', 'mimes:csv,txt,ofx,qfx,xml,pdf'],
-            'file' => ['nullable', 'file', 'max:8192', 'mimes:csv,txt,ofx,qfx,xml,pdf'],
+            'files.*' => ['file', 'max:8192', $this->statementFile(...)],
+            'file' => ['nullable', 'file', 'max:8192', $this->statementFile(...)],
             'pdf_password' => ['nullable', 'string', 'max:100'],
         ], [
             'files_count.min' => 'Choisissez le fichier du relevé.',
             'files_count.max' => '24 fichiers au plus à la fois.',
-            'files.*.mimes' => 'Les relevés doivent être en PDF, CSV (export Excel de la banque) ou OFX.',
-            'file.mimes' => 'Les relevés doivent être en PDF, CSV (export Excel de la banque) ou OFX.',
             'files.*.max' => 'Fichier trop lourd (8 Mo au plus).',
         ], ['account_id' => 'compte']);
 
@@ -68,12 +68,16 @@ class ImportController extends Controller
         $kept = [];
         $unread = [];
         $reports = [];
+        $checks = [];
         foreach ($files as $number => $file) {
             $parsed = $this->importer->parse((string) file_get_contents($file->getRealPath()), (string) $request->input('pdf_password', ''));
             if ($parsed === []) {
                 $issue = $this->importer->pdfIssue ?? 'empty';
                 $unread[] = $file->getClientOriginalName().' ('.self::ISSUES[$issue].')';
                 $reports[] = self::report($number + 1, $issue, $this->importer->pdfReport);
+            }
+            if ($parsed !== [] && $this->importer->pdfCheck !== null) {
+                $checks[] = ['name' => $file->getClientOriginalName()] + $this->importer->pdfCheck;
             }
             $counts = [];
             foreach ($parsed as $row) {
@@ -99,7 +103,7 @@ class ImportController extends Controller
 
         $this->forget($request);
         $path = 'argent-imports/'.Str::random(32).'.json';
-        Storage::disk('local')->put($path, json_encode(['account_id' => $account->id, 'rows' => $rows, 'unread' => $unread]));
+        Storage::disk('local')->put($path, json_encode(['account_id' => $account->id, 'rows' => $rows, 'unread' => $unread, 'checks' => $checks]));
         $request->session()->put(self::SESSION_KEY, $path);
 
         return redirect()->route('import.show');
@@ -161,6 +165,8 @@ class ImportController extends Controller
             'counts' => collect($rows)->countBy('status'),
             'categoryOptions' => $this->categoryOptions(),
             'unread' => (array) ($data['unread'] ?? []),
+            'checks' => collect($data['checks'] ?? []),
+            'bank' => $this->bankBalance($account, $data),
             'guessed' => collect($rows)->contains('guessed', true),
             'tagNames' => MoneyTag::query()->whereNull('archived_at')->orderBy('name')->pluck('name'),
         ]);
@@ -238,6 +244,12 @@ class ImportController extends Controller
                 $created++;
             }
         });
+        // Solde de l'app calé sur celui de la banque, si demandé.
+        $bank = $request->boolean('align') ? $this->bankBalance($account, $data) : null;
+        $aligned = $bank !== null && $account->balance($bank['on']) !== $bank['amount'];
+        if ($aligned) {
+            $account->update(['opening_balance' => $account->opening_balance + $bank['amount'] - $account->balance($bank['on'])]);
+        }
         $this->forget($request);
         if ($changes !== []) {
             $settings = app(Settings::class);
@@ -248,8 +260,36 @@ class ImportController extends Controller
 
         return redirect()->route('transactions.index', ['compte' => $account->id, 'periode' => 'tout'])
             ->with('status', $created.' opération'.($created > 1 ? 's importées' : ' importée').'.'
+                .($aligned ? ' Solde du compte calé sur celui de la banque.' : '')
                 .($tagged ? ' '.$tagged.' mise'.($tagged > 1 ? 's' : '').' sur un chantier.' : '')
                 .($changes ? ' Nouveau prix pour '.implode(', ', array_map(fn ($c) => '« '.$c['label'].' »', $changes)).' : les Fixes sont à jour.' : ''));
+    }
+
+    /** PDF (même mal étiqueté par l'app de la banque), CSV, OFX ; une photo est expliquée. */
+    private function statementFile(string $attribute, mixed $file, \Closure $fail): void
+    {
+        if (! $file instanceof UploadedFile || in_array($file->guessExtension(), ['csv', 'txt', 'ofx', 'qfx', 'xml', 'pdf'], true)
+            || str_contains((string) file_get_contents($file->getRealPath(), false, null, 0, 1024), '%PDF-')) {
+            return;
+        }
+        $fail(str_starts_with((string) $file->getMimeType(), 'image/')
+            ? 'C\'est une photo : je ne peux lire que le relevé PDF de la banque (dans son app ou sur son site, rubrique Relevés / Documents).'
+            : 'Les relevés doivent être en PDF, CSV (export Excel de la banque) ou OFX.');
+    }
+
+    /**
+     * Solde écrit sur le relevé contrôlé le plus récent, s'il peut être comparé à celui de l'app.
+     *
+     * @return array{amount: int, on: Carbon}|null
+     */
+    private function bankBalance(MoneyAccount $account, array $data): ?array
+    {
+        $latest = collect($data['checks'] ?? [])->where('status', 'ok')->whereNotNull('close_on')->sortBy('close_on')->last();
+        if (! $latest || $account->isDebt() || $latest['close_on'] < $account->opening_on->toDateString() || $latest['close_on'] > today()->toDateString()) {
+            return null;
+        }
+
+        return ['amount' => (int) $latest['close'], 'on' => Carbon::parse($latest['close_on'])];
     }
 
     /** @return array{account_id: int, rows: list<array{date: string, label: string, amount: int, fitid: ?string}>}|null */

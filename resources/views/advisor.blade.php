@@ -45,7 +45,7 @@
             <x-icon name="bulb" />
             <h2>Pas encore assez de chiffres</h2>
             <p>Le conseiller a besoin d'au moins un mois de mouvements pour faire votre bilan (3 mois, c'est idéal). Importez les relevés PDF de vos comptes perso et pro.</p>
-            <p><a class="btn" href="{{ route('import.create') }}"><x-icon name="upload" /> Importer un relevé</a></p>
+            <p><a class="btn" href="{{ route('import.create') }}"><x-icon name="upload" /> Mettre mes relevés PDF</a></p>
         </div>
     @else
         <div class="card advisor-score" style="margin-bottom:1rem">

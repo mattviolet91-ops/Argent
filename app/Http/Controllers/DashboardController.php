@@ -73,6 +73,7 @@ class DashboardController extends Controller
             'alerts' => app(MoneyAlertService::class)->current(),
             'trends' => $trends->notable($scope, limit: 3),
             'subscriptions' => $subscriptions->count(),
+            'lastStatement' => ($imported = MoneyTransaction::query()->where('source', 'import')->max('created_at')) ? Carbon::parse($imported) : null,
             'toClassify' => ClassifyController::pending()->count(),
             'advisor' => app(MoneyAdvisorService::class)->report(),
             'people' => $people,

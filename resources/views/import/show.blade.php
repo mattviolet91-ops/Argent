@@ -1,6 +1,7 @@
 @extends('layouts.app', ['title' => 'Aperçu du relevé'])
 
 @php
+    use App\Support\Money;
     $statusLabels = ['new' => null, 'known' => 'Déjà importée', 'similar' => 'Déjà notée ?', 'price' => 'Nouveau prix'];
     $selected = collect($rows)->whereIn('status', ['new', 'price']);
     $expenses = $categoryOptions->where('type', 'expense');
@@ -20,7 +21,17 @@
     @if ($unread)
         <div class="alert alert-warning">Rien lu dans : {{ implode(', ', $unread) }}. Les autres fichiers sont bien là ; pour celui-ci, réessayez seul pour voir le détail.</div>
     @endif
-    @if ($guessed)
+    @foreach ($checks as $check)
+        @php $file = $checks->count() > 1 ? '« '.$check['name'].' » : ' : ''; @endphp
+        @if ($check['status'] === 'ok')
+            <div class="alert alert-success import-check"><x-icon name="check" /> <span>{{ $file }}<strong>Relevé contrôlé au centime.</strong>
+                @if ($check['open'] !== null)Ancien solde <span class="m-amt">{{ Money::format($check['open']) }}</span> + les opérations lues = nouveau solde <span class="m-amt">{{ Money::format($check['close']) }}</span>.@else Chaque opération correspond au solde écrit sur sa ligne.@endif
+                Rien ne manque.{{ $check['fixed'] ? ' (Sens corrigé pour '.$check['fixed'].' opération'.($check['fixed'] > 1 ? 's' : '').'.)' : '' }}</span></div>
+        @else
+            <div class="alert alert-warning">{{ $file }}<strong>Écart de <span class="m-amt">{{ Money::format(abs($check['gap'])) }}</span></strong> entre les soldes du relevé et les opérations lues : il en manque une, ou une est dans le mauvais sens. Comparez avec votre relevé avant d'importer.</div>
+        @endif
+    @endforeach
+    @if ($guessed && $checks->where('status', 'ok')->isEmpty())
         <div class="alert alert-info">Relevé PDF : le sens de chaque opération (sortie <strong>−</strong> ou entrée <strong>+</strong>) a été deviné. Vérifiez les montants ; « Inverser » corrige une ligne.</div>
     @endif
 
@@ -97,6 +108,10 @@
                 </li>
             @endforeach
         </ul>
+        @if ($bank)
+            <label class="check card import-align"><input type="checkbox" name="align" value="1"> <span>Caler le solde du compte sur celui de la banque : <strong class="m-amt">{{ Money::format($bank['amount']) }}</strong> au {{ $bank['on']->format('d/m/Y') }}
+                <span class="small muted">(si l'app et la banque n'affichent pas le même solde : seul le solde de départ du compte change)</span></span></label>
+        @endif
         <div class="form-actions">
             <button class="btn" type="submit"><x-icon name="check" /> Importer les lignes cochées</button>
             <a class="btn btn-secondary" href="{{ route('import.create') }}">Autre fichier</a>

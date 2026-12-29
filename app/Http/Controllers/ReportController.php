@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ReadsMoneyInput;
+use App\Http\Controllers\Concerns\SendsPdf;
+use App\Models\MoneyAccount;
 use App\Models\MoneyWeeklyReport;
 use App\Services\ActivityLogger;
 use App\Services\MoneyMonthReportService;
@@ -15,7 +17,7 @@ use Illuminate\View\View;
 /** Bilans : chaque semaine (figés), chaque mois de l'année et l'année entière. */
 class ReportController extends Controller
 {
-    use ReadsMoneyInput;
+    use ReadsMoneyInput, SendsPdf;
 
     public function index(Request $request, MoneyStatsService $stats): View
     {
@@ -37,6 +39,7 @@ class ReportController extends Controller
             'previousYear' => $stats->totals($scope, $from->copy()->subYear(), $until->copy()->subYearNoOverflow()),
             'categories' => $stats->byCategory($scope, $from, $until)->take(10),
             'currentWeek' => $stats->totals($scope, today()->startOfWeek(), today()),
+            'statementAccounts' => MoneyAccount::query()->active()->ordered()->get()->reject(fn (MoneyAccount $a) => $a->isDebt()),
             'weeks' => MoneyWeeklyReport::query()->orderByDesc('week_start')->paginate(12),
         ]);
     }
@@ -53,12 +56,7 @@ class ReportController extends Controller
         $name = 'bilan-argent-'.$month->format('Y-m').($scope !== 'all' ? '-'.$scope : '').'.pdf';
         ActivityLogger::log('argent.pdf', 'Bilan PDF de '.$month->format('m/Y').' téléchargé');
 
-        return response($reports->pdf($month, $scope, $request->boolean('detail')), 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => ($request->boolean('telecharger') ? 'attachment' : 'inline').'; filename="'.$name.'"',
-            'Cache-Control' => 'private, no-store',
-            'Content-Security-Policy' => "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-        ]);
+        return $this->pdfResponse($reports->pdf($month, $scope, $request->boolean('detail')), $name, $request->boolean('telecharger'));
     }
 
     public function show(MoneyWeeklyReport $report): View

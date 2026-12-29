@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\MoneyAccount;
+use App\Models\MoneyTransaction;
 use App\Models\User;
 use App\Services\MoneyImportService;
 use App\Services\PushService;
@@ -12,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Mockery;
+use Smalot\PdfParser\Parser;
 use Tests\TestCase;
 
 /**
@@ -251,5 +253,97 @@ class PdfStatementTest extends TestCase
             $this->assertStringNotContainsString($private, $report);
         }
         $this->get(route('import.create'))->assertSee('Détails techniques')->assertSee('Copier les détails');
+    }
+
+    private function upload(string $pdf, string $name = 'releve.pdf')
+    {
+        return $this->post(route('import.preview'), ['account_id' => $this->account->id, 'files' => [UploadedFile::fake()->createWithContent($name, $pdf)]]);
+    }
+
+    /** Ancien solde, opérations, nouveau solde, comme sur un vrai relevé. */
+    private function withBalances(string $open, string $close, array $rows): string
+    {
+        return $this->html('<p>Solde précédent au 30/09/2026 : '.$open.'</p>'.$this->table(['Date', 'Libellé', 'Montant'], $rows, [2 => 'right']).'<p>Nouveau solde au 20/10/2026 : '.$close.'</p>');
+    }
+
+    public function test_a_statement_is_checked_against_its_own_balances(): void
+    {
+        $importer = app(MoneyImportService::class);
+        // « SARL MARTIN » sans signe ni colonne : prise pour une sortie, mais les soldes prouvent que c'est une entrée.
+        $rows = [['02/10', 'CB AUCHAN', '50,00'], ['05/10', 'SARL MARTIN', '700,00'], ['09/10', 'CB TOTAL', '30,00']];
+        $pdf = $this->withBalances('1 000,00', '1 620,00', $rows);
+        $this->assertSame([-5000, 70000, -3000], array_column($this->read($pdf), 2));
+        $read = $importer->parse($pdf);
+        $this->assertSame(['ok', 1, 162000, '2026-10-20'], [$importer->pdfCheck['status'], $importer->pdfCheck['fixed'], $importer->pdfCheck['close'], $importer->pdfCheck['close_on']]);
+        $this->assertFalse($read[0]['guessed']); // plus rien à vérifier
+        $this->assertSame(['date', 'label', 'amount', 'fitid', 'guessed'], collect(array_keys($read[0]))->sortBy(fn ($k) => array_search($k, ['date', 'label', 'amount', 'fitid', 'guessed'], true))->values()->all());
+
+        // Une opération manque : écart annoncé, rien n'est inventé.
+        $importer->parse($this->withBalances('1 000,00', '905,00', [['02/10', 'CB AUCHAN', '50,00']]));
+        $this->assertSame(['gap', -4500], [$importer->pdfCheck['status'], $importer->pdfCheck['gap']]);
+
+        // Solde après chaque opération, la plus récente en haut : il donne le sens de chacune.
+        $column = $this->html('<p>Compte au 31/10/2026</p>'.$this->table(['Date', 'Libellé', 'Montant', 'Solde'],
+            [['09/10', 'ORANGE', '30,00', '1 620,00'], ['05/10', 'SARL MARTIN', '700,00', '1 650,00'], ['02/10', 'AUCHAN', '50,00', '950,00']], [2 => 'right', 3 => 'right']));
+        $this->assertSame([-3000, 70000, -5000], array_column($this->read($column), 2));
+
+        // Sans solde sur le relevé : pas de contrôle, comme avant.
+        $importer->parse($this->html($this->table(['Date', 'Libellé', 'Montant'], $rows)));
+        $this->assertNull($importer->pdfCheck);
+    }
+
+    public function test_the_check_is_shown_and_the_balance_can_be_aligned(): void
+    {
+        $this->account->update(['opening_on' => '2026-10-01', 'opening_balance' => 90000]);
+        $this->upload($this->withBalances('1 000,00', '1 620,00', [['02/10', 'CB AUCHAN', '50,00'], ['05/10', 'SARL MARTIN', '700,00'], ['09/10', 'CB TOTAL', '30,00']]))->assertRedirect(route('import.show'));
+        $this->get(route('import.show'))->assertSee('Relevé contrôlé au centime')->assertSee('Sens corrigé pour 1 opération')
+            ->assertSee('Caler le solde du compte')->assertDontSee('a été deviné');
+        $this->post(route('import.store'), ['import' => [1, 1, 1], 'align' => '1'])->assertSessionHas('status', fn ($s) => str_contains($s, 'calé sur celui de la banque'));
+        $this->assertSame(100000, $this->account->fresh()->opening_balance);
+        $this->assertSame(162000, $this->account->fresh()->balance(Carbon::parse('2026-10-20')));
+
+        $this->upload($this->withBalances('1 000,00', '905,00', [['03/10', 'CB LIDL', '50,00']]));
+        $this->get(route('import.show'))->assertSee('Écart de')->assertDontSee('Caler le solde du compte');
+    }
+
+    public function test_odd_pdf_files_are_accepted_and_photos_explained(): void
+    {
+        // Quelques octets avant le PDF (certaines apps de banque).
+        $this->upload("X-Entete: banque\r\n\r\n".$this->fixture('protege-aes-128.pdf'))->assertRedirect(route('import.show'));
+        $image = imagecreatetruecolor(60, 60);
+        ob_start();
+        imagepng($image);
+        $this->upload((string) ob_get_clean(), 'IMG_1234.png')->assertSessionHasErrors('files.0');
+        $this->assertStringContainsString('C\'est une photo', session('errors')->first('files.0'));
+    }
+
+    public function test_statement_of_an_account_as_a_pdf(): void
+    {
+        $this->account->update(['opening_on' => '2026-08-15', 'opening_balance' => 100000]);
+        foreach ([['2026-08-20', -10000, 'CB AOUT'], ['2026-09-05', -5000, 'CB SEPTEMBRE'], ['2026-10-05', 70000, 'VIR MARTIN'], ['2026-10-09', -3000, 'CB OCTOBRE']] as [$on, $amount, $label]) {
+            MoneyTransaction::query()->create(['account_id' => $this->account->id, 'occurred_on' => $on, 'amount' => $amount, 'kind' => MoneyTransaction::kindFor($amount), 'label' => $label, 'source' => 'manual']);
+        }
+        $text = function (array $query): string {
+            $response = $this->get(route('accounts.statement', ['compte' => $this->account->id] + $query))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+            return str_replace("\u{00A0}", ' ', (new Parser)->parseContent($response->getContent())->getText());
+        };
+        // Mois inversés : remis dans l'ordre. Solde au 1er septembre : 900 € ; à la fin : 1 520 €.
+        $pdf = $text(['du' => '2026-10', 'au' => '2026-09']);
+        foreach (['Relevé du 01/09/2026 au 23/10/2026', '900,00 €', 'CB SEPTEMBRE', 'VIR MARTIN', '1 520,00 €', 'Octobre 2026', 'pas celui de la banque'] as $expected) {
+            $this->assertStringContainsString($expected, $pdf);
+        }
+        $this->assertStringNotContainsString('CB AOUT', $pdf);
+        // Avant l'ouverture du compte dans l'app : à partir de ce jour-là.
+        $this->assertStringContainsString('Relevé du 15/08/2026 au 31/08/2026', $text(['du' => '2026-07', 'au' => '2026-08']));
+
+        // Accessible depuis le compte et les bilans ; mettre un relevé, depuis le résumé, le compte et « Ajouter ».
+        $this->get(route('accounts.show', $this->account))->assertSee('Relevé du compte en PDF')->assertSee(route('import.create', ['compte' => $this->account->id]), false);
+        $this->get(route('reports.index'))->assertSee('Relevé d\'un compte en PDF');
+        $this->get(route('dashboard'))->assertSee('Mettre un relevé PDF');
+        // Bilan du mois : résumé en phrases et graphique.
+        $month = str_replace("\u{00A0}", ' ', (new Parser)->parseContent($this->get(route('reports.pdf', ['mois' => '2026-10']))->assertOk()->getContent())->getText());
+        $this->assertStringContainsString('Vous avez gardé 670 € sur 700 € entrés.', $month);
+        $this->assertStringContainsString('Les 6 derniers mois', $month);
     }
 }

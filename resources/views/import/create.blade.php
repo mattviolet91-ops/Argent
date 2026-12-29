@@ -1,12 +1,12 @@
-@extends('layouts.app', ['title' => 'Importer un relevé'])
+@extends('layouts.app', ['title' => 'Relevés PDF'])
 
 @section('content')
     @include('_nav')
 
     <div class="page-head">
         <div>
-            <h1>Importer un relevé bancaire</h1>
-            <p>Toutes les opérations de la banque d'un coup, sans les retaper : le relevé PDF envoyé chaque mois, ou un export CSV / OFX. Vous classez ensuite chaque opération en perso ou pro.</p>
+            <h1>Mettre un relevé de compte</h1>
+            <p>Le PDF que votre banque vous envoie chaque mois : l'app lit toutes les opérations, contrôle le total avec le solde du relevé, et vous les classez en perso ou pro.</p>
         </div>
     </div>
 
@@ -23,8 +23,13 @@
                 @error('account_id')<span class="error">{{ $message }}</span>@enderror
             </div>
             <div class="field @error('file') has-error @enderror @error('files_count') has-error @enderror">
-                <label for="files">Relevés (PDF, CSV ou OFX) <span class="muted small">— plusieurs d'un coup possible</span></label>
-                <input id="files" type="file" name="files[]" accept=".pdf,.csv,.txt,.ofx,.qfx,application/pdf,text/csv" multiple required>
+                <label for="files">Vos relevés <span class="muted small">(plusieurs mois d'un coup si vous voulez)</span></label>
+                <div class="file-pick" data-file-pick>
+                    <x-icon name="file" />
+                    <strong data-file-title>Choisir le PDF</strong>
+                    <span class="small muted" data-file-names>PDF de la banque, ou export CSV / OFX</span>
+                    <input id="files" type="file" name="files[]" accept=".pdf,.csv,.txt,.ofx,.qfx,application/pdf,text/csv" multiple required>
+                </div>
                 @error('file')<span class="error">{{ $message }}</span>@enderror
                 @error('files_count')<span class="error">{{ $message }}</span>@enderror
                 @error('files.*')<span class="error">{{ $message }}</span>@enderror
@@ -37,7 +42,7 @@
                 <input id="pdf_password" type="password" name="pdf_password" maxlength="100" autocomplete="off">
             </div>
         </details>
-        <div class="form-actions"><button class="btn" type="submit"><x-icon name="upload" /> Voir l'aperçu</button></div>
+        <div class="form-actions"><button class="btn" type="submit"><x-icon name="upload" /> Lire le relevé</button></div>
         <p class="money-note">Rien n'est enregistré avant d'avoir vérifié l'aperçu. Le fichier n'est pas gardé.</p>
         @if (session('import_report'))
             <details class="import-report">

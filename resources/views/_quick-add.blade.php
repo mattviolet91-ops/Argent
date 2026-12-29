@@ -12,6 +12,7 @@
         <p class="muted">Ajoutez d'abord un compte.</p>
         <a class="btn" href="{{ route('accounts.index') }}">Ajouter un compte</a>
     @else
+        <a class="statement-shortcut" href="{{ route('import.create', array_filter(['compte' => request()->integer('compte') ?: null])) }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>Toutes les opérations du mois d'un coup</small></span></a>
         <form method="POST" action="{{ route('transactions.store') }}" enctype="multipart/form-data" data-money-switch="type">
             @csrf
             <div class="type-switch" role="radiogroup" aria-label="Type de mouvement">
