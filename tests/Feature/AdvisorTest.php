@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\MoneyAccount;
 use App\Models\MoneyCategory;
 use App\Models\MoneyCredit;
+use App\Models\MoneyGoal;
 use App\Models\MoneyRecurring;
 use App\Models\MoneyTransaction;
 use App\Models\User;
@@ -388,7 +389,8 @@ class AdvisorTest extends TestCase
         $this->assertNotContains('profile:vat', $keys); // seulement pour un auto-entrepreneur
 
         $this->post(route('advisor.answer'), ['question' => 'profile:income', 'answer' => 'skip']);
-        $this->assertSame('profile:pay', $this->question()['key']);
+        $this->assertSame('profile:priority', $this->question()['key']); // « comment vous payez-vous » : pas pour un salarié
+        $this->assertNotContains('profile:decennial', $keys);
         $this->on('2026-12-20 10:00');
         $this->assertSame('profile:income', $this->question()['key']); // reposée un mois plus tard
         $this->post(route('advisor.answer'), ['question' => 'profile:children', 'answer' => '0']);
@@ -431,5 +433,260 @@ class AdvisorTest extends TestCase
 
         app(AdvisorMemory::class)->put('scores', ['2026-10' => 40]);
         $this->get(route('advisor'))->assertSee('points depuis octobre');
+    }
+
+    private function reply(string $question, string $answer, array $more = [])
+    {
+        return $this->post(route('advisor.answer'), ['question' => $question, 'answer' => $answer] + $more);
+    }
+
+    private function keys(): array
+    {
+        return $this->get(route('advisor'))->assertOk()->viewData('questions')->pluck('key')->all();
+    }
+
+    /** @param array<string, mixed> $answers */
+    private function reportWith(array $answers): array
+    {
+        app(AdvisorProfile::class)->save($answers);
+
+        return app(MoneyAdvisorService::class)->report();
+    }
+
+    public function test_answers_about_the_work_change_the_advice(): void
+    {
+        $this->artisanScenario();
+        $plain = fn (?string $html) => str_replace(["\u{202F}", "\u{00A0}"], ' ', html_entity_decode(strip_tags((string) $html)));
+        // Sans réponse, rien n'est supposé.
+        $before = app(MoneyAdvisorService::class)->report();
+        $this->assertEmpty($before['advice']->whereIn('key', ['deposit', 'prices', 'margin', 'workload', 'decennial', 'contracts', 'big_expense', 'payment_terms'])->all());
+
+        $report = $this->reportWith(['deposit' => 'never', 'prices' => 'never', 'margin' => 'no', 'workload' => 'weeks', 'decennial' => 'no', 'clients_pay' => 'late', 'other_credits' => 40000]);
+        $advice = $report['advice']->keyBy('key');
+        // 4 000 € encaissés par mois en moyenne : 30 % d'acompte = 1 200 €, 5 % de hausse = 2 400 € par an.
+        $this->assertSame(400000, $report['figures']['pro_income']);
+        $this->assertStringContainsString('1 200 €', $plain($advice['deposit']['text']));
+        $this->assertStringContainsString('avant 7 jours', $advice['deposit']['why']);
+        $this->assertSame(240000, $advice['prices']['gain']);
+        $this->assertSame('danger', $advice['decennial']['level']);
+        $this->assertStringContainsString('1 devis envoyé attend une réponse (1 200 €)', $plain($advice['workload']['text']));
+        // Clients qui paient tard : 3 mois d'avance visés ; carnet court : 2 mois gardés avant de se payer.
+        $this->assertStringContainsString('3 mois de dépenses pro', $advice['payment_terms']['text']);
+        $this->assertSame([2, 'carnet court', 500000], [$report['pay']['keep_months'], $report['pay']['keep_reason'], $report['pay']['keep']]);
+        // Crédits hors de l'app : 351,50 € + 400 € sur 2 000 € = 38 %.
+        $this->assertStringContainsString('38', $advice['debt']['title']);
+
+        // Aucun conseil sur les cotisations ou les impôts.
+        foreach ($report['advice'] as $item) {
+            $this->assertDoesNotMatchRegularExpression('/urssaf|imp[ôo]t|cotisation/i', $item['title'].$item['text'].$item['why'].$item['action'], $item['key']);
+        }
+
+        // Déjà bien fait : plus de reproche.
+        $good = $this->reportWith(['deposit' => 'always', 'prices' => 'year', 'margin' => 'yes', 'workload' => 'months', 'decennial' => 'yes', 'clients_pay' => 'fast']);
+        $this->assertEmpty($good['advice']->whereIn('key', ['deposit', 'prices', 'margin', 'workload', 'decennial', 'payment_terms'])->all());
+        // Carnet plein : le moment d'augmenter ses prix, même s'ils sont récents.
+        $this->assertStringContainsString('Votre carnet est plein', $this->reportWith(['workload' => 'full', 'prices' => 'year'])['advice']->firstWhere('key', 'prices')['text']);
+    }
+
+    public function test_answers_about_the_household_change_the_advice(): void
+    {
+        $this->artisanScenario();
+        $plain = fn (?string $html) => str_replace(["\u{202F}", "\u{00A0}"], ' ', html_entity_decode(strip_tags((string) $html)));
+        $report = $this->reportWith(['household' => 'couple2', 'partner' => 'yes', 'minimum' => 100000, 'big_expense' => 300000, 'contracts' => 'old', 'protection' => 'yes', 'protection_wait' => 'long', 'retirement' => 'none', 'age' => 'u35']);
+        $advice = $report['advice']->keyBy('key');
+        // Deux revenus dont un qui suffit : 4 mois visés au lieu de 6 ; au minimum, 2 000 € tiennent 2 mois.
+        $this->assertSame('Épargne de précaution : 1,2 mois sur 4', $advice['safety']['title']);
+        $this->assertStringContainsString('votre minimum (1 000 € par mois), elle tiendrait 2,0 mois', $plain($advice['safety']['text']));
+        // 3 000 € dans 6 mois : 500 € par mois, l'épargne (2 000 €) ne suffit pas.
+        $this->assertSame('warning', $advice['big_expense']['level']);
+        $this->assertStringContainsString('500 € par mois', $plain($advice['big_expense']['text']));
+        $this->assertSame('Votre prévoyance paie tard : gardez 3 mois de réserve', $advice['protection']['title']);
+        $this->assertStringContainsString('36 000 € versés', $plain($advice['retirement']['text']));
+
+        // Un crédit logement jamais noté : pas de « aucun crédit ».
+        MoneyCredit::query()->delete();
+        $unknown = $this->reportWith(['housing' => 'owner_loan']);
+        $this->assertSame('Votre crédit logement n\'est pas compté', $unknown['advice']->firstWhere('key', 'debt')['title']);
+        $this->assertNull(collect($unknown['pillars'])->firstWhere('key', 'debt')['score']);
+        $this->assertSame('Aucun crédit perso dans l\'app', $this->reportWith([])['strengths']->firstWhere('key', 'debt')['title']);
+        $this->assertSame('Aucun crédit perso en cours', $this->reportWith(['other_credits' => 0])['strengths']->firstWhere('key', 'debt')['title']);
+    }
+
+    public function test_the_priority_puts_its_advice_first(): void
+    {
+        $this->artisanScenario();
+        app(Settings::class)->set(['devis.summary' => ['overdue_invoices' => 0, 'pending_quotes' => 0]]);
+        $this->livret->update(['opening_balance' => 900000]);
+        $answers = ['deposit' => 'sometimes', 'margin' => 'rough', 'clients_pay' => 'late'];
+        $first = fn (string $priority) => $this->reportWith($answers + ['priority' => $priority])['advice'];
+        $this->assertContains($first('earn')->first()['key'], ['payment_terms', 'pro_margin']);
+        $this->assertTrue($first('earn')->first()['priority']);
+        $this->assertSame('claims', $first('clear')->first()['key']);
+        $this->get(route('advisor'))->assertSee('Votre priorité');
+    }
+
+    public function test_questions_with_boxes_or_an_amount(): void
+    {
+        $this->artisanScenario();
+        foreach (['status' => 'micro', 'income' => 'irregular', 'pay' => 'when', 'priority' => 'earn'] as $key => $value) {
+            $this->reply('profile:'.$key, $value)->assertSessionHas('status');
+        }
+        $this->assertContains('profile:low_months', $this->keys());
+
+        // Cases à cocher, et « Aucun ».
+        $this->reply('profile:low_months', 'ok', ['choices' => ['2', '1', '99']]);
+        $this->assertSame([1, 2], app(AdvisorProfile::class)->lowMonths());
+        $this->assertNotContains('profile:low_months', $this->keys());
+        app(AdvisorProfile::class)->set('low_months', null);
+        $this->reply('profile:low_months', 'none');
+        $this->assertSame([], app(AdvisorProfile::class)->get('low_months'));
+
+        // Un montant : illisible ou à zéro, il est redemandé ; « Aucun autre crédit » vaut 0.
+        $this->reply('profile:minimum', 'ok', ['montant' => 'mille'])->assertSessionHasErrors('montant')->assertRedirect(route('advisor').'#question');
+        $this->reply('profile:minimum', 'ok', ['montant' => '0'])->assertSessionHasErrors('montant');
+        $this->reply('profile:minimum', 'ok', ['montant' => '1 250,50'])->assertSessionHasNoErrors();
+        $this->reply('profile:other_credits', 'none');
+        $this->assertSame([125050, 0], [app(AdvisorProfile::class)->get('minimum'), app(AdvisorProfile::class)->get('other_credits')]);
+
+        // La réponse dit ce qu'elle change, et le nouveau conseil est repéré.
+        $this->followingRedirects()->reply('profile:decennial', 'no')->assertSee('Un conseil change ci-dessous')->assertSee('Nouveau')->assertSee('Assurance décennale : à prendre');
+    }
+
+    public function test_the_questionnaire_keeps_what_it_does_not_show(): void
+    {
+        $profile = app(AdvisorProfile::class);
+        $profile->save(['status' => 'salarie', 'deposit' => 'never', 'plans' => ['vehicle' => ['amount' => 100]], 'minimum' => 90000, 'children' => '2']);
+        $this->get(route('advisor.profile'))->assertOk()->assertDontSee('L\'acompte à la commande')->assertSee('Le minimum pour vivre un mois')->assertSee('Vos chantiers');
+        $this->answer(['status' => 'salarie', 'minimum' => '', 'other_credits' => '250', 'children' => '1'])->assertSessionHasNoErrors();
+        $answers = app(AdvisorProfile::class)->answers();
+        $this->assertSame(['never', ['vehicle' => ['amount' => 100]], 25000, '1'], [$answers['deposit'], $answers['plans'], $answers['other_credits'], $answers['children']]);
+        $this->assertArrayNotHasKey('minimum', $answers); // effacé dans le formulaire
+        $this->answer(['big_expense' => 'beaucoup'])->assertSessionHasErrors('profile.big_expense');
+    }
+
+    public function test_some_answers_grow_old(): void
+    {
+        $this->artisanScenario();
+        app(AdvisorProfile::class)->save(['workload' => 'weeks', 'big_expense' => 60000]);
+        $this->assertNotContains('profile:workload', $this->keys());
+        // 2 mois plus tard : le carnet a changé, la question revient ; la dépense s'étale sur les 4 mois qui restent.
+        $this->on('2027-01-14 10:00');
+        $this->assertContains('profile:workload', $this->keys());
+        $advice = app(MoneyAdvisorService::class)->report()['advice'];
+        $this->assertFalse($advice->contains('key', 'workload'));
+        $this->reply('profile:workload', 'weeks');
+        $this->assertNotContains('profile:workload', $this->keys());
+        $this->assertSame('2027-01-14', app(AdvisorProfile::class)->answeredOn('workload')->toDateString());
+        $this->assertSame('2026-11-15', app(AdvisorProfile::class)->answeredOn('big_expense')->toDateString());
+    }
+
+    public function test_questions_come_from_the_statements(): void
+    {
+        $this->artisanScenario();
+        foreach (['status' => 'micro', 'income' => 'irregular', 'pay' => 'when', 'priority' => 'save'] as $key => $value) {
+            $this->reply('profile:'.$key, $value);
+        }
+        foreach (['2026-08-03', '2026-09-03', '2026-10-03'] as $on) {
+            $this->line($this->perso, $on, -2999, 'PRLV BASIC FIT', 'Loisirs, vacances');
+        }
+        $this->line($this->perso, '2026-09-14', -4500, 'CB ZOLPAN <PEINT> 1409');
+        $this->line($this->perso, '2026-10-16', -3500, 'CB ZOLPAN PEINT 1610');
+        $id = MoneyTransaction::query()->where('label', 'CB ZOLPAN PEINT 1610')->value('id');
+
+        // Un coup les relevés, un coup le profil.
+        $types = array_map(fn ($key) => explode(':', $key)[0], $this->keys());
+        $this->assertSame(['profile', 'category'], [$types[1], $types[0]]);
+        $question = $this->question();
+        $this->assertSame('category:'.$id, $question['key']);
+        $this->assertStringContainsString('2 fois', $question['title']);
+        $this->assertArrayNotHasKey((string) $this->category('Matériaux'), $question['options']); // pro : un seul bouton
+        $this->reply($question['key'], 'pro')->assertSessionHas('status', fn ($s) => str_starts_with($s, 'Noté : 2 opérations en pro'));
+        $this->assertSame(2, MoneyTransaction::query()->where('scope', 'pro')->count());
+        $this->assertStringStartsWith('profile:', $this->question()['key']);
+
+        // Une catégorie : toutes les opérations du même commerçant, et les prochains relevés.
+        $this->line($this->perso, '2026-10-18', -6000, 'CB PHARMACIE DUPONT');
+        $id = MoneyTransaction::query()->where('label', 'CB PHARMACIE DUPONT')->value('id');
+        $this->reply('category:'.$id, (string) $this->category('Santé'));
+        $this->assertSame($this->category('Santé'), MoneyTransaction::query()->find($id)->category_id);
+        $this->assertDatabaseHas('money_rules', ['category_id' => $this->category('Santé')]);
+        $this->reply('category:'.$id, 'pro')->assertSessionHas('status', 'Cette question n\'est plus d\'actualité.');
+
+        // Un abonnement à arrêter : rappelé dans les conseils, avec ce qu'il coûte.
+        // (le loyer d'abord : on propose de le prévoir, pas de l'arrêter)
+        $next = fn () => $this->get(route('advisor'))->viewData('questions')->first(fn ($q) => str_starts_with($q['key'], 'subscription:'));
+        $this->assertStringContainsString('C\'est une dépense fixe ?', $next()['title']);
+        $this->assertArrayNotHasKey('cancel', $next()['options']);
+        $this->reply($next()['key'], 'keep');
+        $this->assertDatabaseHas('money_recurrings', ['amount' => -70000, 'frequency' => 'mensuel', 'active' => true]);
+        $this->assertStringNotContainsString('Point', $next()['title']); // matériaux : jamais proposés
+        for ($i = 0; $i < 6 && ! str_contains($next()['title'], 'Basic Fit'); $i++) {
+            $this->reply($next()['key'], 'no');
+        }
+        $key = $next()['key'];
+        $this->reply($key, 'cancel');
+        $cancel = app(MoneyAdvisorService::class)->report()['advice']->first(fn ($a) => str_starts_with($a['key'], 'cancel_'));
+        $this->assertStringContainsString('Basic Fit', $cancel['title']);
+        $this->assertSame(35988, $cancel['gain']);
+        $this->assertNotContains($key, $this->keys());
+        $this->post(route('advisor.follow'), ['advice' => $cancel['key'], 'state' => 'later'])->assertSessionHasNoErrors();
+
+        // Le plus gros poste « envies » sans budget : 350 € par mois, réduit de 20 %.
+        $restaurants = $this->category('Restaurants, sorties');
+        $this->assertContains('budget:'.$restaurants, $this->keys());
+        $this->reply('budget:'.$restaurants, '20')->assertSessionHas('status', fn ($s) => str_contains($s, 'fixé'));
+        $this->assertSame(28000, MoneyCategory::query()->find($restaurants)->monthly_budget);
+        $this->assertNotContains('budget:'.$restaurants, $this->keys());
+    }
+
+    public function test_a_weak_month_is_explained(): void
+    {
+        $this->artisanScenario();
+        MoneyTransaction::query()->where('label', 'VIR CLIENT')->where('occurred_on', 'like', '2026-10%')->update(['amount' => 90000]);
+        app(Settings::class)->set(['devis.summary' => null]);
+        foreach (['status' => 'micro', 'income' => 'irregular', 'pay' => 'when', 'priority' => 'earn'] as $key => $value) {
+            $this->reply('profile:'.$key, $value);
+        }
+        $this->assertSame('month:2026-10', $this->question()['key']);
+        $this->reply('month:2026-10', 'late');
+        $this->assertTrue(app(MoneyAdvisorService::class)->report()['advice']->contains('key', 'late_clients'));
+        $this->assertNotContains('month:2026-10', $this->keys());
+
+        app(AdvisorMemory::class)->put('months', []);
+        $this->reply('month:2026-10', 'season');
+        $this->assertSame([10], app(AdvisorProfile::class)->lowMonths());
+    }
+
+    public function test_a_project_becomes_a_goal(): void
+    {
+        $this->artisanScenario();
+        app(AdvisorProfile::class)->save(['status' => 'micro', 'income' => 'regular', 'pay' => 'when', 'priority' => 'project', 'projects' => ['vehicle', 'business']]);
+        $question = $this->question();
+        $this->assertSame(['plan:vehicle', 'amount'], [$question['key'], $question['type']]);
+        $this->reply('plan:vehicle', 'ok', ['montant' => '0'])->assertSessionHasErrors('montant');
+        $this->reply('plan:vehicle', 'ok', ['montant' => '12 000']);
+        $this->assertStringContainsString('pour quand', $this->question()['title']);
+        $this->reply('plan:vehicle', '12');
+        // 1 000 € par mois pour 290 € qui restent : un délai plus long est conseillé.
+        $this->assertStringContainsString('un délai plus long serait plus réaliste', $this->question()['help']);
+        $this->reply('plan:vehicle', 'longer');
+        $this->reply('plan:vehicle', '60');
+        $this->assertStringContainsString('c\'est faisable', $this->question()['help']);
+        $this->reply('plan:vehicle', 'yes');
+        $goal = MoneyGoal::query()->sole();
+        $this->assertSame(['Camion ou voiture', 1200000, '2031-11-15', 'epargne'], [$goal->name, $goal->target, $goal->deadline->toDateString(), $goal->kind]);
+        $this->assertNotContains('plan:vehicle', $this->keys());
+        $this->get(route('goals.show', $goal))->assertOk();
+        $this->assertTrue(app(MoneyAdvisorService::class)->report()['advice']->contains('key', 'goal_'.$goal->id));
+    }
+
+    public function test_one_answer_does_not_erase_another(): void
+    {
+        $this->importedStatements();
+        $this->reply($this->question()['key'], 'no');
+        $this->assertNotEmpty(app(AdvisorMemory::class)->get('not_transfers'));
+        $this->reply('profile:status', 'micro');
+        $this->assertNotEmpty(app(AdvisorMemory::class)->get('not_transfers'));
+        $this->assertSame('micro', app(AdvisorProfile::class)->get('status'));
     }
 }

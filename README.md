@@ -58,8 +58,13 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   (TVA, plafond, compte dédié), prévoyance, retraite, projets (capacité d'emprunt…).
   Une question à la fois sur la page : virements entre ses comptes arrivés par deux
   relevés (repérés, puis liés après confirmation), opération exceptionnelle à mettre à
-  part, profil. Combien se verser ce mois-ci, suivi des conseils (fait, plus tard) et
-  évolution de la note.
+  part, dépense sans catégorie, abonnement encore utile ou non, poste à réduire (budget
+  fixé), mois faible à expliquer, et profil (priorité du moment, minimum pour vivre,
+  crédits ailleurs, carnet de commandes, acompte, délais des clients, prix, marge,
+  décennale, contrats à comparer, grosse dépense à venir…). Projets chiffrés puis
+  transformés en objectifs. Sans réponse, rien n'est supposé ; les réponses qui
+  vieillissent (carnet, prix…) sont redemandées. Combien se verser ce mois-ci, suivi des
+  conseils (fait, plus tard) et évolution de la note.
 - « Puis-je me le permettre ? » : solde le plus bas à venir avec un achat (en une
   ou plusieurs fois), budget, épargne habituelle.
 - Crédits : capital restant, date de fin, intérêts restants, tableau d'amortissement,

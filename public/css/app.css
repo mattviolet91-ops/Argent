@@ -1271,6 +1271,15 @@ body { overflow-x: clip; }
 #conseils { scroll-margin-top: 5rem; }
 .advisor-plan .advisor-item-head { padding-right: 1rem; }
 @media (min-width: 640px) { .advisor-answers { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); } }
+.advisor-answers.is-compact { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.advisor-answers.is-compact .btn, .advisor-answers.is-compact .q-choice { padding: .5rem .625rem; font-size: .875rem; }
+.advisor-question-head { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.advisor-question .progress { margin: .375rem 0 .875rem; height: 6px; }
+.advisor-more { margin-top: .75rem; }
+.advisor-more > summary { list-style: none; cursor: pointer; width: 100%; box-sizing: border-box; }
+.advisor-more > summary::-webkit-details-marker { display: none; }
+.advisor-more[open] > summary { margin-bottom: .75rem; }
+.advisor-validate { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 
 /* Relevés PDF : raccourci, choix du fichier, contrôle du solde */
 .statement-shortcut { display: flex; gap: .75rem; align-items: center; padding: .75rem 1rem; margin-bottom: 1rem; border: 1px dashed var(--brand-accent); border-radius: var(--radius); background: var(--accent-soft); color: var(--text); text-decoration: none; }

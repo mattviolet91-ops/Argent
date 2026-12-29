@@ -2,6 +2,8 @@
 @php [$levelLabel, $levelClass] = ['danger' => ['Urgent', 'badge-danger'], 'warning' => ['À faire', 'badge-warning'], 'info' => ['Conseil', 'badge-info']][$item['level']]; @endphp
 <div class="advisor-item-head">
     <span class="badge {{ $levelClass }}">{{ $levelLabel }}</span>
+    @if (in_array($item['key'], (array) session('advisor_new', []), true))<span class="badge badge-success">Nouveau</span>@endif
+    @if ($item['priority'])<span class="badge badge-info">Votre priorité</span>@endif
     <h3>{!! $item['title'] !!}</h3>
 </div>
 <p>{!! $item['text'] !!}</p>

@@ -26,18 +26,36 @@ class AdvisorController extends Controller
             'report' => $report,
             'questions' => $questions->pending($report),
             'scores' => $memory->scores(),
-            // Réponses qui ne tiennent pas en un bouton : dans le questionnaire complet.
-            'moreToTell' => $profile->answered() && ! $profile->get('form'),
         ]);
     }
 
-    /** Réponse à une question du conseiller (un bouton). */
+    /** Réponse à une question du conseiller : un bouton, des cases à cocher ou un montant. */
     public function answer(Request $request, MoneyAdvisorService $advisor, AdvisorQuestions $questions): RedirectResponse
     {
-        $data = $request->validate(['question' => ['required', 'string', 'max:60'], 'answer' => ['required', 'string', 'max:20']]);
-        $message = $questions->answer($advisor->report(), $data['question'], $data['answer']);
+        $data = $request->validate([
+            'question' => ['required', 'string', 'max:60'], 'answer' => ['required', 'string', 'max:20'],
+            'choices' => ['nullable', 'array', 'max:20'], 'montant' => ['nullable', 'string', 'max:20'],
+        ]);
+        $before = $advisor->report();
+        $message = $questions->answer($before, $data['question'], $data['answer'], $data);
+        $page = redirect()->to(route('advisor').'#question');
+        if ($message === null) {
+            return $page->with('status', 'Cette question n\'est plus d\'actualité.');
+        }
 
-        return redirect()->to(route('advisor').'#question')->with('status', $message ?? 'Cette question n\'est plus d\'actualité.');
+        // Ce que la réponse a changé : la note, et les conseils nouveaux ou devenus plus importants.
+        $after = app(MoneyAdvisorService::class)->report();
+        $levels = $before['advice']->pluck('level', 'key');
+        $order = ['info' => 1, 'warning' => 2, 'danger' => 3];
+        $new = $after['advice']->filter(fn ($item) => ($order[$levels[$item['key']] ?? ''] ?? 0) < $order[$item['level']])->pluck('key')->values()->all();
+        if ($new !== []) {
+            $message .= count($new) > 1 ? ' '.count($new).' conseils changent ci-dessous.' : ' Un conseil change ci-dessous.';
+        }
+        if ($before['score'] !== null && $after['score'] !== null && $before['score'] !== $after['score']) {
+            $message .= ' Votre note passe de '.$before['score'].' à '.$after['score'].'.';
+        }
+
+        return $page->with('status', $message)->with('advisor_new', $new);
     }
 
     /** Suivi d'un conseil : fait, plus tard, ou de nouveau affiché. */
@@ -76,6 +94,7 @@ class AdvisorController extends Controller
     public function profile(AdvisorProfile $profile, MoneyAdvisorService $advisor): View
     {
         return view('advisor-profile', [
+            'profile' => $profile,
             'answers' => $profile->answers(),
             'suggestedLowMonths' => $advisor->suggestedLowMonths(),
         ]);
@@ -86,26 +105,32 @@ class AdvisorController extends Controller
         $rules = [
             'profile.low_months' => ['nullable', 'array'],
             'profile.low_months.*' => ['integer', 'between:1,12'],
-            'profile.outside' => ['nullable', 'string', 'max:20'],
         ];
+        foreach (array_keys(AdvisorProfile::AMOUNTS) as $key) {
+            $rules['profile.'.$key] = ['nullable', 'string', 'max:20'];
+        }
         foreach (AdvisorProfile::QUESTIONS as $key => [, , $options, $multiple]) {
             $rules['profile.'.$key] = $multiple ? ['nullable', 'array'] : ['nullable', Rule::in(array_map('strval', array_keys($options)))];
             if ($multiple) {
                 $rules['profile.'.$key.'.*'] = [Rule::in(array_keys($options))];
             }
         }
-        $data = (array) ($request->validate($rules, [], ['profile.outside' => 'épargne hors de l\'app'])['profile'] ?? []);
-        $outside = Money::parse($data['outside'] ?? null);
-        if (($data['outside'] ?? '') !== '' && ($outside === null || $outside < 0)) {
-            return back()->withErrors(['profile.outside' => 'Montant invalide (ex. 5 000).'])->withInput();
+        $data = (array) ($request->validate($rules)['profile'] ?? []);
+        $answers = array_intersect_key($data, AdvisorProfile::QUESTIONS);
+        $answers['low_months'] = array_values(array_unique(array_map('intval', $data['low_months'] ?? [])));
+        foreach (array_keys(AdvisorProfile::AMOUNTS) as $key) {
+            $answers[$key] = Money::parse($data[$key] ?? null);
+            if (($data[$key] ?? '') !== '' && ($answers[$key] === null || $answers[$key] < 0)) {
+                return back()->withErrors(['profile.'.$key => 'Montant invalide (ex. 1 500).'])->withInput();
+            }
         }
-        $answers = array_filter([
-            ...array_intersect_key($data, AdvisorProfile::QUESTIONS),
-            'low_months' => array_values(array_unique(array_map('intval', $data['low_months'] ?? []))),
-            'outside' => $outside ?? 0,
-            'form' => true, // questionnaire complet rempli au moins une fois
-        ], fn ($value) => $value !== null && $value !== []);
-        $profile->save($answers);
+        // Rien coché : déjà répondu « aucun », ou pas encore répondu.
+        foreach (['low_months', 'projects'] as $key) {
+            if (($answers[$key] ?? []) === [] && $profile->get($key) !== []) {
+                unset($answers[$key]);
+            }
+        }
+        $profile->saveForm(array_filter($answers, fn ($value) => $value !== null));
 
         return redirect()->route('advisor')->with('status', 'Merci ! Vos conseils sont maintenant adaptés à votre situation.');
     }

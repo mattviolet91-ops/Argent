@@ -25,17 +25,47 @@
         <form method="POST" action="{{ route('advisor.answer') }}" class="card advisor-question" id="question">
             @csrf
             <input type="hidden" name="question" value="{{ $question['key'] }}">
-            <p class="small muted advisor-question-count"><x-icon name="bulb" /> Une question pour vous{{ $questions->count() > 1 ? ' · encore '.($questions->count() - 1).' après' : '' }}</p>
+            <div class="advisor-question-head">
+                <span class="small muted advisor-question-count"><x-icon name="bulb" /> Une question pour vous</span>
+                <span class="small muted">Profil : {{ $report['profile']['progress'] }} %</span>
+            </div>
+            <div class="progress" role="img" aria-label="Questions répondues : {{ $report['profile']['progress'] }} %"><span style="width: {{ $report['profile']['progress'] }}%"></span></div>
             <h2>{!! $question['title'] !!}</h2>
             @if ($question['help'])<p class="small muted">{!! $question['help'] !!}</p>@endif
-            <div class="advisor-answers">
-                @foreach ($question['options'] as $value => $label)
-                    <button class="btn btn-secondary" type="submit" name="answer" value="{{ $value }}">{{ $label }}</button>
-                @endforeach
-            </div>
+            @if ($question['type'] === 'amount')
+                <div class="field @error('montant') has-error @enderror">
+                    <label for="montant">Montant approximatif (€)</label>
+                    <input id="montant" class="amount-input" type="text" name="montant" inputmode="decimal" autocomplete="off" placeholder="0" value="{{ old('montant') }}">
+                    @error('montant')<span class="error">{{ $message }}</span>@enderror
+                </div>
+            @elseif ($question['type'] === 'multi')
+                <div class="advisor-answers {{ $question['compact'] ? 'is-compact' : '' }}">
+                    @foreach ($question['options'] as $value => $label)
+                        <label class="q-choice"><input type="checkbox" name="choices[]" value="{{ $value }}" @checked(in_array($value, $question['preset'], true))> <span>{{ $label }}</span></label>
+                    @endforeach
+                </div>
+            @else
+                <div class="advisor-answers {{ $question['compact'] ? 'is-compact' : '' }}">
+                    @foreach ($question['options'] as $value => $label)
+                        <button class="btn btn-secondary" type="submit" name="answer" value="{{ $value }}">{{ $label }}</button>
+                    @endforeach
+                </div>
+            @endif
+            @if ($question['type'] !== 'choice')
+                <div class="advisor-validate">
+                    <button class="btn" type="submit" name="answer" value="ok"><x-icon name="check" /> Valider</button>
+                    @if ($question['none'])<button class="btn btn-secondary" type="submit" name="answer" value="none">{{ $question['none'] }}</button>@endif
+                </div>
+            @endif
             <p class="small advisor-question-foot">
                 <button class="link-btn small" type="submit" name="answer" value="skip">Passer</button>
-                @if (! $report['profile']['answered'])<a href="{{ route('advisor.profile') }}">Tout remplir d'un coup</a>@endif
+                <a href="{{ route('advisor.profile') }}">
+                    @if ($report['profile']['answered'])
+                        Voir mes réponses
+                    @else
+                        Tout remplir d'un coup
+                    @endif
+                </a>
             </p>
         </form>
     @endif
@@ -74,7 +104,11 @@
                 <h2>Combien vous verser ce mois-ci</h2>
                 <p class="advisor-pay-amount"><span class="m-amt">{{ Money::rounded($pay['amount']) }}</span></p>
                 <p class="small">
-                    @if ($pay['paid'] >= $pay['target'])
+                    @if ($pay['short'] > 0)
+                        C'est moins que votre minimum pour vivre (<span class="m-amt">{{ Money::rounded($pay['minimum']) }}</span>) : il manque <span class="m-amt">{{ Money::rounded($pay['short']) }}</span>, à prendre sur l'épargne plutôt qu'en découvert.
+                    @elseif ($pay['on_minimum'])
+                        De quoi atteindre votre minimum pour vivre. J'entame un peu l'avance du compte pro, à refaire dès la prochaine rentrée. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
+                    @elseif ($pay['paid'] >= $pay['target'])
                         C'est fait : vous vous êtes déjà versé <span class="m-amt">{{ Money::rounded($pay['paid']) }}</span> ce mois-ci. Laissez le reste sur le compte pro pour les mois creux.
                     @elseif ($pay['amount'] < $pay['target'] - $pay['paid'] - 1000)
                         Le compte pro ne permet pas plus sans entamer votre avance. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
@@ -86,9 +120,10 @@
                     <summary>Le calcul</summary>
                     <ul class="stat-list">
                         <li><span>Sur les comptes pro</span><strong class="m-amt">{{ Money::rounded($pay['cash']) }}</strong></li>
-                        <li><span>À garder : 1 mois de dépenses pro</span><strong class="m-amt">{{ Money::rounded(-$pay['keep']) }}</strong></li>
+                        <li><span>À garder : {{ $pay['keep_months'] }} mois de dépenses pro{{ $pay['keep_reason'] ? ' ('.$pay['keep_reason'].')' : '' }}</span><strong class="m-amt">{{ Money::rounded(-$pay['keep']) }}</strong></li>
                         <li><span>Disponible pour vous</span><strong class="m-amt">{{ Money::rounded($pay['available']) }}</strong></li>
                         <li><span>Fixe conseillé (dépenses perso + 10 %)</span><strong class="m-amt">{{ Money::rounded($pay['target']) }}</strong></li>
+                        @if ($pay['minimum'] > 0)<li><span>Votre minimum pour vivre</span><strong class="m-amt">{{ Money::rounded($pay['minimum']) }}</strong></li>@endif
                         @if ($pay['paid'] > 0)<li><span>Déjà versé ce mois-ci</span><strong class="m-amt">{{ Money::rounded($pay['paid']) }}</strong></li>@endif
                     </ul>
                     <p class="muted">Vos cotisations ne sont pas déduites à part : gardez de quoi les payer si une échéance approche.</p>
@@ -110,10 +145,21 @@
     @if ($others->isNotEmpty())
         <h2 class="section-title">Les autres conseils</h2>
         <ul class="list advisor-list">
-            @foreach ($others as $item)
+            @foreach ($others->take(4) as $item)
                 <li class="advisor-item advisor-{{ $item['level'] }}">@include('_advisor-item')</li>
             @endforeach
         </ul>
+        @if ($others->count() > 4)
+            @php $more = $others->slice(4); @endphp
+            <details class="advisor-more" @if ($more->whereIn('key', (array) session('advisor_new', []))->isNotEmpty()) open @endif>
+                <summary class="btn btn-secondary">Voir {{ $more->count() > 1 ? 'les '.$more->count().' conseils suivants' : 'le conseil suivant' }}</summary>
+                <ul class="list advisor-list">
+                    @foreach ($more as $item)
+                        <li class="advisor-item advisor-{{ $item['level'] }}">@include('_advisor-item')</li>
+                    @endforeach
+                </ul>
+            </details>
+        @endif
     @endif
 
     @if ($report['aside']->isNotEmpty())
@@ -190,9 +236,9 @@
         <div class="card advisor-profile-card">
             <div class="card-head"><h2>Ce que je sais de vous</h2><a class="small" href="{{ route('advisor.profile') }}">Modifier</a></div>
             <div class="chips">
-                @foreach ($report['profile']['summary'] as $line)<span class="chip">{{ $line }}</span>@endforeach
+                @foreach ($report['profile']['summary'] as $line)<span class="chip">{!! $line !!}</span>@endforeach
             </div>
-            @if ($moreToTell)<p class="small" style="margin:.75rem 0 0">Il me manque vos mois creux, vos projets et l'épargne que vous avez ailleurs : <a href="{{ route('advisor.profile') }}">compléter</a>.</p>@endif
+            @if ($report['profile']['progress'] < 100)<p class="small muted" style="margin:.75rem 0 0">Je connais {{ $report['profile']['progress'] }} % de votre situation. <a href="{{ route('advisor.profile') }}">Compléter</a></p>@endif
         </div>
     @endif
 

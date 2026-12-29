@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Models\MoneyAccount;
 use App\Models\MoneyCategory;
 use App\Models\MoneyTag;
+use App\Services\Settings;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -12,7 +13,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // Une seule lecture des réglages, partagée : un service n'écrase pas ce qu'un autre vient d'écrire.
+        $this->app->singleton(Settings::class);
     }
 
     public function boot(): void

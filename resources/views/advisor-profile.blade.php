@@ -13,58 +13,63 @@
     <div class="page-head">
         <div>
             <h1>Faisons connaissance</h1>
-            <p>Comme lors d'un premier rendez-vous chez un conseiller : quelques questions sur votre situation, pour des conseils faits pour vous. 2 minutes, modifiable à tout moment. Vos réponses restent dans l'app.</p>
+            <p>Comme lors d'un premier rendez-vous chez un conseiller : votre situation, vos chantiers, vos projets. Répondez à ce que vous voulez, c'est modifiable à tout moment. Vos réponses restent dans l'app.</p>
         </div>
     </div>
 
     <form method="POST" action="{{ route('advisor.profile.store') }}" class="advisor-questions">
         @csrf
-        @foreach (AdvisorProfile::QUESTIONS as $key => [$question, $help, $options, $multiple])
-            @php $value = $old($key, $multiple ? [] : null); @endphp
-            <fieldset class="card q-block">
-                <legend>{{ $question }}</legend>
-                @if ($help)<p class="small muted">{{ $help }}</p>@endif
-                <div class="q-options">
-                    @foreach ($options as $option => $label)
-                        <label class="q-choice">
-                            @if ($multiple)
-                                <input type="checkbox" name="profile[{{ $key }}][]" value="{{ $option }}" @checked(in_array($option, (array) $value, true))>
-                            @else
-                                <input type="radio" name="profile[{{ $key }}]" value="{{ $option }}" @checked((string) $value === (string) $option)>
-                            @endif
-                            <span>{{ $label }}</span>
-                        </label>
-                    @endforeach
-                </div>
-                @error('profile.'.$key)<span class="error">{{ $message }}</span>@enderror
-
-                @if ($key === 'income')
-                    <div class="q-sub">
-                        <p class="small"><strong>Vos mois creux</strong> <span class="muted">(peu de chantiers, chaque année)</span></p>
-                        @if ($suggestedLowMonths)
-                            <p class="small muted">D'après vos encaissements : {{ AdvisorProfile::monthList($suggestedLowMonths) }}.</p>
-                        @endif
-                        <div class="q-months">
-                            @foreach (AdvisorProfile::MONTHS as $number => $name)
-                                <label class="q-month"><input type="checkbox" name="profile[low_months][]" value="{{ $number }}" @checked(in_array($number, $lowMonths, true))> <span>{{ ['', 'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][$number] }}</span></label>
-                            @endforeach
+        @foreach (AdvisorProfile::SECTIONS as $section => $keys)
+            <h2 class="section-title">{{ $section }}</h2>
+            @foreach ($keys as $key)
+                @continue(! $profile->applies($key, false))
+                @if (isset(AdvisorProfile::AMOUNTS[$key]))
+                    @php [$question, $help, $none] = AdvisorProfile::AMOUNTS[$key]; $known = $answers[$key] ?? null; @endphp
+                    <fieldset class="card q-block">
+                        <legend>{{ $question }}</legend>
+                        <p class="small muted">{{ $help }}{{ $none ? ' « 0 » s\'il n\'y en a pas.' : '' }}</p>
+                        <div class="field @error('profile.'.$key) has-error @enderror">
+                            <label for="q-{{ $key }}">Montant approximatif (€)</label>
+                            <input id="q-{{ $key }}" class="amount-input" type="text" name="profile[{{ $key }}]" inputmode="decimal" autocomplete="off"
+                                value="{{ old('profile.'.$key, $known !== null ? Money::format((int) $known, false) : '') }}">
+                            @error('profile.'.$key)<span class="error">{{ $message }}</span>@enderror
                         </div>
-                    </div>
+                    </fieldset>
+                    @continue
                 @endif
-            </fieldset>
-
-            @if ($key === 'housing')
+                @php [$question, $help, $options, $multiple] = AdvisorProfile::QUESTIONS[$key]; $value = $old($key, $multiple ? [] : null); @endphp
                 <fieldset class="card q-block">
-                    <legend>Épargne que vous avez ailleurs</legend>
-                    <p class="small muted">Livrets ou comptes que vous ne suivez pas dans l'app : le conseiller en tient compte pour votre épargne de précaution.</p>
-                    <div class="field @error('profile.outside') has-error @enderror">
-                        <label for="outside">Montant approximatif (€)</label>
-                        <input id="outside" class="amount-input" type="text" name="profile[outside]" inputmode="decimal" placeholder="0" autocomplete="off"
-                            value="{{ old('profile.outside', ($answers['outside'] ?? 0) > 0 ? Money::format((int) $answers['outside'], false) : '') }}">
-                        @error('profile.outside')<span class="error">{{ $message }}</span>@enderror
+                    <legend>{{ $question }}</legend>
+                    @if ($help)<p class="small muted">{{ $help }}</p>@endif
+                    <div class="q-options">
+                        @foreach ($options as $option => $label)
+                            <label class="q-choice">
+                                @if ($multiple)
+                                    <input type="checkbox" name="profile[{{ $key }}][]" value="{{ $option }}" @checked(in_array($option, (array) $value, true))>
+                                @else
+                                    <input type="radio" name="profile[{{ $key }}]" value="{{ $option }}" @checked($value !== null && (string) $value === (string) $option)>
+                                @endif
+                                <span>{{ $label }}</span>
+                            </label>
+                        @endforeach
                     </div>
+                    @error('profile.'.$key)<span class="error">{{ $message }}</span>@enderror
+
+                    @if ($key === 'income' && $profile->applies('low_months', false))
+                        <div class="q-sub">
+                            <p class="small"><strong>Vos mois creux</strong> <span class="muted">(peu de chantiers, chaque année)</span></p>
+                            @if ($suggestedLowMonths)
+                                <p class="small muted">D'après vos encaissements : {{ AdvisorProfile::monthList($suggestedLowMonths) }}.</p>
+                            @endif
+                            <div class="q-months">
+                                @foreach (AdvisorProfile::MONTHS as $number => $name)
+                                    <label class="q-month"><input type="checkbox" name="profile[low_months][]" value="{{ $number }}" @checked(in_array($number, $lowMonths, true))> <span>{{ ['', 'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][$number] }}</span></label>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
                 </fieldset>
-            @endif
+            @endforeach
         @endforeach
 
         <div class="form-actions">
