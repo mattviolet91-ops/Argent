@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AdvisorMemory;
 use App\Services\AdvisorProfile;
+use App\Services\AdvisorQuestions;
 use App\Services\MoneyAdvisorService;
 use App\Support\Money;
 use Illuminate\Http\RedirectResponse;
@@ -13,9 +15,61 @@ use Illuminate\View\View;
 /** Le conseiller : bilan de santé financière, plan d'action, conseils chiffrés, et ses questions. */
 class AdvisorController extends Controller
 {
-    public function __invoke(MoneyAdvisorService $advisor): View
+    public function __invoke(MoneyAdvisorService $advisor, AdvisorQuestions $questions, AdvisorMemory $memory, AdvisorProfile $profile): View
     {
-        return view('advisor', ['report' => $advisor->report()]);
+        $report = $advisor->report();
+        if ($report['score'] !== null) {
+            $memory->rememberScore($report['score']);
+        }
+
+        return view('advisor', [
+            'report' => $report,
+            'questions' => $questions->pending($report),
+            'scores' => $memory->scores(),
+            // Réponses qui ne tiennent pas en un bouton : dans le questionnaire complet.
+            'moreToTell' => $profile->answered() && ! $profile->get('form'),
+        ]);
+    }
+
+    /** Réponse à une question du conseiller (un bouton). */
+    public function answer(Request $request, MoneyAdvisorService $advisor, AdvisorQuestions $questions): RedirectResponse
+    {
+        $data = $request->validate(['question' => ['required', 'string', 'max:60'], 'answer' => ['required', 'string', 'max:20']]);
+        $message = $questions->answer($advisor->report(), $data['question'], $data['answer']);
+
+        return redirect()->to(route('advisor').'#question')->with('status', $message ?? 'Cette question n\'est plus d\'actualité.');
+    }
+
+    /** Suivi d'un conseil : fait, plus tard, ou de nouveau affiché. */
+    public function follow(Request $request, MoneyAdvisorService $advisor, AdvisorMemory $memory): RedirectResponse
+    {
+        $data = $request->validate(['advice' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9_]+$/'], 'state' => ['required', Rule::in(['done', 'later', 'show'])]]);
+        if ($data['state'] === 'show') {
+            $memory->unfollow($data['advice']);
+
+            return redirect()->to(route('advisor').'#conseils')->with('status', 'Le conseil est de nouveau affiché.');
+        }
+        $item = $advisor->report()['advice']->firstWhere('key', $data['advice']);
+        if (! $item) {
+            return redirect()->to(route('advisor').'#conseils');
+        }
+        $urgent = $item['level'] === 'danger';
+        $memory->follow($data['advice'], $data['state'], $urgent);
+        $delay = $urgent ? 'une semaine' : 'un mois';
+
+        return redirect()->to(route('advisor').'#conseils')->with('status', $data['state'] === 'done'
+            ? 'Bravo ! Je vérifie dans '.$delay.' que ça se voit dans vos chiffres.'
+            : 'D\'accord, je vous en reparle dans '.$delay.'.');
+    }
+
+    /** Une opération mise à part compte de nouveau dans les moyennes. */
+    public function countAgain(Request $request, AdvisorMemory $memory): RedirectResponse
+    {
+        $id = (int) $request->validate(['operation' => ['required', 'integer']])['operation'];
+        $memory->remove('exceptional', $id);
+        $memory->add('usual', [$id]);
+
+        return redirect()->to(route('advisor').'#chiffres')->with('status', 'L\'opération compte de nouveau dans vos moyennes.');
     }
 
     /** « Faisons connaissance » : les questions d'un premier rendez-vous chez un conseiller. */
@@ -49,6 +103,7 @@ class AdvisorController extends Controller
             ...array_intersect_key($data, AdvisorProfile::QUESTIONS),
             'low_months' => array_values(array_unique(array_map('intval', $data['low_months'] ?? []))),
             'outside' => $outside ?? 0,
+            'form' => true, // questionnaire complet rempli au moins une fois
         ], fn ($value) => $value !== null && $value !== []);
         $profile->save($answers);
 

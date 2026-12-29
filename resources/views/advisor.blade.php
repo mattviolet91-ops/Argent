@@ -2,13 +2,13 @@
 
 @php
     use App\Support\Money;
-    $levels = [
-        'danger' => ['Urgent', 'badge-danger'],
-        'warning' => ['À faire', 'badge-warning'],
-        'info' => ['Conseil', 'badge-info'],
-    ];
+    use Illuminate\Support\Carbon;
     $f = $report['figures'];
     $period = $report['from']->locale('fr')->isoFormat('MMMM').' → '.$report['to']->locale('fr')->isoFormat('MMMM YYYY');
+    $question = $questions->first();
+    // Évolution : la note d'un mois précédent (le plus récent).
+    $before = array_slice(array_diff_key($scores, [today()->format('Y-m') => 0]), -1, 1, true);
+    $others = $report['advice']->slice($report['plan']->count());
 @endphp
 
 @section('content')
@@ -21,15 +21,23 @@
         </div>
     </div>
 
-    @if (! $report['profile']['answered'])
-        <div class="card advisor-meet">
-            <x-icon name="bulb" />
-            <div>
-                <h2>Faisons connaissance</h2>
-                <p class="small">Comme un conseiller lors du premier rendez-vous, j'ai quelques questions : votre statut, vos rentrées qui montent et descendent, vos mois creux, votre famille, vos projets, votre protection en cas d'arrêt… Les conseils seront faits pour votre situation.</p>
-                <a class="btn" href="{{ route('advisor.profile') }}">Répondre aux questions</a>
+    @if ($question)
+        <form method="POST" action="{{ route('advisor.answer') }}" class="card advisor-question" id="question">
+            @csrf
+            <input type="hidden" name="question" value="{{ $question['key'] }}">
+            <p class="small muted advisor-question-count"><x-icon name="bulb" /> Une question pour vous{{ $questions->count() > 1 ? ' · encore '.($questions->count() - 1).' après' : '' }}</p>
+            <h2>{!! $question['title'] !!}</h2>
+            @if ($question['help'])<p class="small muted">{!! $question['help'] !!}</p>@endif
+            <div class="advisor-answers">
+                @foreach ($question['options'] as $value => $label)
+                    <button class="btn btn-secondary" type="submit" name="answer" value="{{ $value }}">{{ $label }}</button>
+                @endforeach
             </div>
-        </div>
+            <p class="small advisor-question-foot">
+                <button class="link-btn small" type="submit" name="answer" value="skip">Passer</button>
+                @if (! $report['profile']['answered'])<a href="{{ route('advisor.profile') }}">Tout remplir d'un coup</a>@endif
+            </p>
+        </form>
     @endif
 
     @if (! $report['enough'])
@@ -40,38 +48,127 @@
             <p><a class="btn" href="{{ route('import.create') }}"><x-icon name="upload" /> Importer un relevé</a></p>
         </div>
     @else
-        <div class="grid grid-2 advisor-top">
-            <div class="card advisor-score">
-                @php [$gradeLabel, $gradeClass] = $report['grade'] ?? ['—', 'info']; @endphp
-                <div class="score-ring score-{{ $gradeClass }}" style="--p: {{ $report['score'] ?? 0 }}" role="img" aria-label="Note : {{ $report['score'] }} sur 100">
-                    <span><strong>{{ $report['score'] ?? '—' }}</strong><small>/100</small></span>
-                </div>
-                <div>
-                    <h2>{{ $gradeLabel }}</h2>
-                    <p class="small muted">
-                        @if ($report['plan']->isEmpty())
-                            Rien d'urgent : continuez comme ça, et revenez après le prochain relevé.
-                        @else
-                            {{ $report['plan']->count() }} action{{ $report['plan']->count() > 1 ? 's' : '' }} prioritaire{{ $report['plan']->count() > 1 ? 's' : '' }} ci-dessous pour améliorer votre note.
-                        @endif
-                    </p>
-                </div>
+        <div class="card advisor-score" style="margin-bottom:1rem">
+            @php [$gradeLabel, $gradeClass] = $report['grade'] ?? ['—', 'info']; @endphp
+            <div class="score-ring score-{{ $gradeClass }}" style="--p: {{ $report['score'] ?? 0 }}" role="img" aria-label="Note : {{ $report['score'] }} sur 100">
+                <span><strong>{{ $report['score'] ?? '—' }}</strong><small>/100</small></span>
             </div>
-            <div class="card">
-                <h2>Les chiffres du bilan <span class="small muted">· par mois</span></h2>
-                <ul class="stat-list">
-                    <li><span>Ce qui arrive (perso)</span><strong><span class="m-amt">{{ Money::rounded($f['inflow']) }}</span></strong></li>
-                    <li><span>Dépenses perso</span><strong><span class="m-amt">{{ Money::rounded($f['spend']) }}</span></strong></li>
-                    <li><span>Mis de côté</span><strong class="{{ $f['saved'] >= 0 ? 'm-pos' : 'm-neg' }}"><span class="m-amt">{{ Money::rounded($f['saved'], true) }}</span></strong></li>
-                    <li><span>Épargne disponible (livrets)</span><strong><span class="m-amt">{{ Money::rounded($f['liquid']) }}</span></strong></li>
-                    @if ($f['credit_monthly'] > 0)
-                        <li><span>Crédits perso</span><strong><span class="m-amt">{{ Money::rounded($f['credit_monthly']) }}</span></strong></li>
+            <div>
+                <h2>{{ $gradeLabel }}</h2>
+                @if ($before && $report['score'] !== null)
+                    @php $gap = $report['score'] - current($before); $since = Carbon::parse(key($before).'-01')->locale('fr')->isoFormat('MMMM'); @endphp
+                    <p class="small {{ $gap > 0 ? 'm-pos' : ($gap < 0 ? 'm-neg' : 'muted') }}">{{ $gap === 0 ? 'Stable' : ($gap > 0 ? '+' : '−').abs($gap).' point'.(abs($gap) > 1 ? 's' : '') }} depuis {{ $since }}</p>
+                @endif
+                <p class="small muted">
+                    @if ($report['plan']->isEmpty())
+                        Rien d'urgent : continuez comme ça, et revenez après le prochain relevé.
+                    @else
+                        {{ $report['plan']->count() }} action{{ $report['plan']->count() > 1 ? 's' : '' }} prioritaire{{ $report['plan']->count() > 1 ? 's' : '' }} ci-dessous.
                     @endif
-                    @if ($f['pro_income'] > 0 || $f['pro_expense'] > 0)
-                        <li><span>Pro : encaissé / dépensé</span><strong><span class="m-amt">{{ Money::rounded($f['pro_income']) }}</span> / <span class="m-amt">{{ Money::rounded($f['pro_expense']) }}</span></strong></li>
-                    @endif
-                </ul>
+                </p>
             </div>
+        </div>
+
+        @if ($pay = $report['pay'])
+            <div class="card advisor-pay">
+                <h2>Combien vous verser ce mois-ci</h2>
+                <p class="advisor-pay-amount"><span class="m-amt">{{ Money::rounded($pay['amount']) }}</span></p>
+                <p class="small">
+                    @if ($pay['paid'] >= $pay['target'])
+                        C'est fait : vous vous êtes déjà versé <span class="m-amt">{{ Money::rounded($pay['paid']) }}</span> ce mois-ci. Laissez le reste sur le compte pro pour les mois creux.
+                    @elseif ($pay['amount'] < $pay['target'] - $pay['paid'] - 1000)
+                        Le compte pro ne permet pas plus sans entamer votre avance. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
+                    @else
+                        Votre fixe conseillé{{ $pay['paid'] > 0 ? ', moins ce que vous vous êtes déjà versé' : '' }}, même si le mois est bon : le surplus paiera les mois creux.{{ $pay['months'] >= 2 ? ' Sans nouvelle rentrée, le compte pro peut le payer '.$pay['months'].' mois.' : '' }}
+                    @endif
+                </p>
+                <details class="small">
+                    <summary>Le calcul</summary>
+                    <ul class="stat-list">
+                        <li><span>Sur les comptes pro</span><strong class="m-amt">{{ Money::rounded($pay['cash']) }}</strong></li>
+                        <li><span>À garder : 1 mois de dépenses pro</span><strong class="m-amt">{{ Money::rounded(-$pay['keep']) }}</strong></li>
+                        <li><span>Disponible pour vous</span><strong class="m-amt">{{ Money::rounded($pay['available']) }}</strong></li>
+                        <li><span>Fixe conseillé (dépenses perso + 10 %)</span><strong class="m-amt">{{ Money::rounded($pay['target']) }}</strong></li>
+                        @if ($pay['paid'] > 0)<li><span>Déjà versé ce mois-ci</span><strong class="m-amt">{{ Money::rounded($pay['paid']) }}</strong></li>@endif
+                    </ul>
+                    <p class="muted">Vos cotisations ne sont pas déduites à part : gardez de quoi les payer si une échéance approche.</p>
+                </details>
+            </div>
+        @endif
+    @endif
+
+    <div id="conseils">
+    @if ($report['plan']->isNotEmpty())
+        <h2 class="section-title">Votre plan d'action</h2>
+        <ol class="advisor-plan">
+            @foreach ($report['plan'] as $item)
+                <li class="card advisor-item">@include('_advisor-item')</li>
+            @endforeach
+        </ol>
+    @endif
+
+    @if ($others->isNotEmpty())
+        <h2 class="section-title">Les autres conseils</h2>
+        <ul class="list advisor-list">
+            @foreach ($others as $item)
+                <li class="advisor-item advisor-{{ $item['level'] }}">@include('_advisor-item')</li>
+            @endforeach
+        </ul>
+    @endif
+
+    @if ($report['aside']->isNotEmpty())
+        <details class="card advisor-aside">
+            <summary>{{ $report['aside']->count() }} conseil{{ $report['aside']->count() > 1 ? 's' : '' }} fait{{ $report['aside']->count() > 1 ? 's' : '' }} ou remis à plus tard</summary>
+            <ul class="stat-list">
+                @foreach ($report['aside'] as $item)
+                    <li><span>{!! $item['title'] !!} <span class="small muted">· {{ $item['followed']['state'] === 'done' ? 'fait' : 'remis' }} le {{ $item['followed']['at']->format('d/m') }}</span></span>
+                        <form method="POST" action="{{ route('advisor.follow') }}">@csrf<input type="hidden" name="advice" value="{{ $item['key'] }}"><button class="link-btn small" type="submit" name="state" value="show">Réafficher</button></form></li>
+                @endforeach
+            </ul>
+        </details>
+    @endif
+    </div>
+
+    @if ($report['strengths']->isNotEmpty())
+        <h2 class="section-title">Vos points forts</h2>
+        <ul class="list advisor-list">
+            @foreach ($report['strengths'] as $item)
+                <li class="advisor-item advisor-success">
+                    <div class="advisor-item-head"><span class="badge badge-success"><x-icon name="check" /> Bien</span><h3>{!! $item['title'] !!}</h3></div>
+                    <p>{!! $item['text'] !!}</p>
+                    <p class="small muted">{!! $item['why'] !!}</p>
+                </li>
+            @endforeach
+        </ul>
+    @endif
+
+    @if ($report['enough'])
+        <h2 class="section-title">Le détail du bilan</h2>
+        <div class="card" id="chiffres">
+            <h2>Les chiffres du bilan <span class="small muted">· par mois</span></h2>
+            <ul class="stat-list">
+                <li><span>Ce qui arrive (perso)</span><strong><span class="m-amt">{{ Money::rounded($f['inflow']) }}</span></strong></li>
+                <li><span>Dépenses perso</span><strong><span class="m-amt">{{ Money::rounded($f['spend']) }}</span></strong></li>
+                <li><span>Mis de côté</span><strong class="{{ $f['saved'] >= 0 ? 'm-pos' : 'm-neg' }}"><span class="m-amt">{{ Money::rounded($f['saved'], true) }}</span></strong></li>
+                <li><span>Épargne disponible (livrets)</span><strong><span class="m-amt">{{ Money::rounded($f['liquid']) }}</span></strong></li>
+                @if ($f['credit_monthly'] > 0)
+                    <li><span>Crédits perso</span><strong><span class="m-amt">{{ Money::rounded($f['credit_monthly']) }}</span></strong></li>
+                @endif
+                @if ($f['pro_income'] > 0 || $f['pro_expense'] > 0)
+                    <li><span>Pro : encaissé / dépensé</span><strong><span class="m-amt">{{ Money::rounded($f['pro_income']) }}</span> / <span class="m-amt">{{ Money::rounded($f['pro_expense']) }}</span></strong></li>
+                @endif
+            </ul>
+            @if ($report['exceptional']->isNotEmpty())
+                <details class="small" style="margin-top:.5rem">
+                    <summary>{{ $report['exceptional']->count() }} opération{{ $report['exceptional']->count() > 1 ? 's' : '' }} exceptionnelle{{ $report['exceptional']->count() > 1 ? 's' : '' }} mise{{ $report['exceptional']->count() > 1 ? 's' : '' }} à part</summary>
+                    <ul class="stat-list">
+                        @foreach ($report['exceptional'] as $t)
+                            <li><span>{{ $t->label }} <span class="muted">· {{ $t->occurred_on->format('d/m') }} · <span class="m-amt">{{ Money::rounded($t->amount) }}</span></span></span>
+                                <form method="POST" action="{{ route('advisor.count') }}">@csrf<input type="hidden" name="operation" value="{{ $t->id }}"><button class="link-btn small" type="submit">Recompter</button></form></li>
+                        @endforeach
+                    </ul>
+                </details>
+            @endif
         </div>
 
         <div class="card">
@@ -89,64 +186,13 @@
         </div>
     @endif
 
-    @if ($report['plan']->isNotEmpty())
-        <h2 class="section-title">Votre plan d'action</h2>
-        <ol class="advisor-plan">
-            @foreach ($report['plan'] as $item)
-                <li class="card">
-                    <span class="badge {{ $levels[$item['level']][1] }}">{{ $levels[$item['level']][0] }}</span>
-                    <h3>{!! $item['title'] !!}</h3>
-                    @if ($item['action'])
-                        <p class="advisor-action"><x-icon name="chevron-right" /> <span>{!! $item['action'] !!}</span></p>
-                    @else
-                        <p class="small">{!! $item['text'] !!}</p>
-                    @endif
-                    @if ($item['url'])<a class="small" href="{{ $item['url'] }}">{{ $item['link'] }}</a>@endif
-                </li>
-            @endforeach
-        </ol>
-    @endif
-
-    @if ($report['advice']->isNotEmpty())
-        <h2 class="section-title">Tous les conseils</h2>
-        <ul class="list advisor-list">
-            @foreach ($report['advice'] as $item)
-                <li class="advisor-item advisor-{{ $item['level'] }}">
-                    <div class="advisor-item-head">
-                        <span class="badge {{ $levels[$item['level']][1] }}">{{ $levels[$item['level']][0] }}</span>
-                        <h3>{!! $item['title'] !!}</h3>
-                    </div>
-                    <p>{!! $item['text'] !!}</p>
-                    @if ($item['action'])<p class="advisor-action"><x-icon name="chevron-right" /> <span>{!! $item['action'] !!}</span></p>@endif
-                    <details>
-                        <summary class="small">Pourquoi c'est important</summary>
-                        <p class="small muted">{!! $item['why'] !!}</p>
-                    </details>
-                    @if ($item['url'])<a class="btn btn-sm btn-secondary" href="{{ $item['url'] }}">{{ $item['link'] }}</a>@endif
-                </li>
-            @endforeach
-        </ul>
-    @endif
-
-    @if ($report['strengths']->isNotEmpty())
-        <h2 class="section-title">Vos points forts</h2>
-        <ul class="list advisor-list">
-            @foreach ($report['strengths'] as $item)
-                <li class="advisor-item advisor-success">
-                    <div class="advisor-item-head"><span class="badge badge-success"><x-icon name="check" /> Bien</span><h3>{!! $item['title'] !!}</h3></div>
-                    <p>{!! $item['text'] !!}</p>
-                    <p class="small muted">{!! $item['why'] !!}</p>
-                </li>
-            @endforeach
-        </ul>
-    @endif
-
     @if ($report['profile']['answered'])
         <div class="card advisor-profile-card">
             <div class="card-head"><h2>Ce que je sais de vous</h2><a class="small" href="{{ route('advisor.profile') }}">Modifier</a></div>
             <div class="chips">
                 @foreach ($report['profile']['summary'] as $line)<span class="chip">{{ $line }}</span>@endforeach
             </div>
+            @if ($moreToTell)<p class="small" style="margin:.75rem 0 0">Il me manque vos mois creux, vos projets et l'épargne que vous avez ailleurs : <a href="{{ route('advisor.profile') }}">compléter</a>.</p>@endif
         </div>
     @endif
 

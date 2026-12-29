@@ -8,6 +8,7 @@ use App\Models\MoneyCredit;
 use App\Models\MoneyRecurring;
 use App\Models\MoneyTransaction;
 use App\Models\User;
+use App\Services\AdvisorMemory;
 use App\Services\AdvisorProfile;
 use App\Services\MoneyAdvisorService;
 use App\Services\PushService;
@@ -147,7 +148,7 @@ class AdvisorTest extends TestCase
             $this->assertDoesNotMatchRegularExpression('/urssaf|imp[ôo]t/i', $item['title'].$item['text'].$item['why'].$item['action'], $item['key']);
         }
         // Questionnaire pas encore rempli : le conseiller le propose.
-        $this->get(route('advisor'))->assertSee('Faisons connaissance');
+        $this->get(route('advisor'))->assertSee('Une question pour vous')->assertSee('Tout remplir d\'un coup', false);
         $this->get(route('dashboard'))->assertOk()->assertSee('Votre conseiller')->assertSee('quelques questions');
     }
 
@@ -203,7 +204,7 @@ class AdvisorTest extends TestCase
         $this->assertSame("Mois creux dans 2 mois : prévoyez 3\u{202F}420\u{00A0}€", $plain($low['title']));
         $this->assertStringContainsString("710\u{00A0}€", $plain($low['action']));
 
-        $this->get(route('advisor'))->assertOk()->assertDontSee('Faisons connaissance')
+        $this->get(route('advisor'))->assertOk()->assertDontSee('Tout remplir d\'un coup', false)
             ->assertSee('Ce que je sais de vous')->assertSee('Auto-entrepreneur (micro-entreprise)')->assertSee('Mois creux : janvier et février');
         $this->get(route('advisor.profile'))->assertOk()->assertSee('value="micro" checked', false);
         $this->get(route('dashboard'))->assertSee('À faire');
@@ -280,5 +281,155 @@ class AdvisorTest extends TestCase
         $this->assertSame('needs', MoneyAdvisorService::kindOf('Frais bancaires'));
         $this->assertSame('wants', MoneyAdvisorService::kindOf('Abonnements'));
         $this->assertSame('other', MoneyAdvisorService::kindOf('Autres dépenses'));
+    }
+
+    /** Deux relevés importés : la paie sort du compte pro et arrive sur le perso, sans lien entre les deux. */
+    private function importedStatements(): void
+    {
+        foreach (['2026-08', '2026-09', '2026-10'] as $month) {
+            $this->line($this->pro, $month.'-05', 500000, 'VIR CLIENT', 'Chantiers (paiements des devis)');
+            $this->line($this->pro, $month.'-08', -150000, 'POINT P', 'Matériaux');
+            $this->line($this->pro, $month.'-10', -250000, 'VIR SEPA M VIOLET');
+            $this->line($this->perso, $month.'-12', 250000, 'VIR RECU MATT COUVERTURE');
+            $this->line($this->perso, $month.'-15', -200000, 'LOYER ET COURSES', 'Courses');
+        }
+    }
+
+    /** Plus tard : l'app s'est verrouillée entre-temps. */
+    private function on(string $date): void
+    {
+        Carbon::setTestNow($date);
+        $this->post(route('unlock.store'), ['code' => '482913']);
+    }
+
+    private function question(): ?array
+    {
+        return $this->get(route('advisor'))->assertOk()->viewData('questions')->first();
+    }
+
+    public function test_transfers_between_own_accounts_are_spotted_then_confirmed(): void
+    {
+        $this->importedStatements();
+        $report = app(MoneyAdvisorService::class)->report();
+        // La paie n'est ni une dépense pro, ni un revenu de plus : 5 000 − 1 500 côté pro, 2 500 reçus côté perso.
+        $f = $report['figures'];
+        $this->assertSame([250000, 200000, 500000, 150000], [$f['inflow'], $f['spend'], $f['pro_income'], $f['pro_expense']]);
+        $this->assertFalse($report['advice']->contains('key', 'pro_margin'));
+
+        $question = $this->question();
+        $this->assertSame('transfer:'.$this->pro->id.'_'.$this->perso->id, $question['key']);
+        $this->assertStringContainsString('Ces 3 opérations sont-elles vos virements de « Compte pro » vers « Compte perso » ?', $question['title']);
+        $this->post(route('advisor.answer'), ['question' => $question['key'], 'answer' => 'yes'])->assertRedirect()->assertSessionHas('status');
+
+        // Partout dans l'app, ce sont maintenant des virements (liés deux à deux).
+        $transfers = MoneyTransaction::query()->where('kind', 'transfer')->get();
+        $this->assertCount(6, $transfers);
+        $this->assertTrue($transfers->groupBy('transfer_key')->every(fn ($pair) => $pair->count() === 2 && $pair->sum('amount') === 0));
+        $after = app(MoneyAdvisorService::class)->report()['figures'];
+        $this->assertSame([250000, 150000], [$after['inflow'], $after['pro_expense']]);
+        $this->assertStringStartsNotWith('transfer:', $this->question()['key']);
+    }
+
+    public function test_refused_transfers_count_as_real_operations(): void
+    {
+        $this->importedStatements();
+        $this->post(route('advisor.answer'), ['question' => $this->question()['key'], 'answer' => 'no']);
+        $this->assertSame(0, MoneyTransaction::query()->where('kind', 'transfer')->count());
+        $this->assertSame(400000, app(MoneyAdvisorService::class)->report()['figures']['pro_expense']);
+        $this->assertStringStartsNotWith('transfer:', $this->question()['key']);
+    }
+
+    public function test_a_mixed_account_feeds_the_household(): void
+    {
+        $this->pro->delete();
+        $this->perso->update(['mixed' => true]);
+        foreach (['2026-08', '2026-09', '2026-10'] as $month) {
+            $this->line($this->perso, $month.'-05', 500000, 'VIR CLIENT', 'Chantiers (paiements des devis)');
+            $this->line($this->perso, $month.'-08', -150000, 'POINT P', 'Matériaux');
+        }
+        MoneyTransaction::query()->update(['scope' => 'pro']);
+        foreach (['2026-08', '2026-09', '2026-10'] as $month) {
+            $this->line($this->perso, $month.'-15', -200000, 'COURSES', 'Courses');
+        }
+        $report = app(MoneyAdvisorService::class)->report();
+        $this->assertSame(350000, $report['figures']['inflow']); // 5 000 − 1 500 laissés par l'activité
+        $this->assertNull($report['figures']['pro_cash']);
+        $this->assertNull($report['pay']);
+        $this->assertEmpty($report['advice']->whereIn('key', ['pro_cash', 'pro_margin'])->all());
+        $this->assertNotSame('Aucune rentrée perso enregistrée', $report['advice']->firstWhere('key', 'saving')['title'] ?? null);
+    }
+
+    public function test_an_unusual_expense_can_be_set_aside_and_counted_again(): void
+    {
+        $this->importedStatements();
+        $this->post(route('advisor.answer'), ['question' => $this->question()['key'], 'answer' => 'yes']);
+        $this->line($this->perso, '2026-10-20', -129000, 'CB BUT <MEUBLES>', 'Shopping, vêtements');
+        $this->assertSame(243000, app(MoneyAdvisorService::class)->report()['figures']['spend']);
+
+        $question = $this->question();
+        $this->assertStringContainsString('« CB BUT &lt;MEUBLES&gt; »', $question['title']);
+        $this->post(route('advisor.answer'), ['question' => $question['key'], 'answer' => 'once']);
+        $this->assertSame(200000, app(MoneyAdvisorService::class)->report()['figures']['spend']);
+        $this->get(route('advisor'))->assertSee('1 opération exceptionnelle mise à part')->assertDontSee('<MEUBLES>', false);
+
+        // Recomptée : plus de question à son sujet.
+        $this->post(route('advisor.count'), ['operation' => explode(':', $question['key'])[1]]);
+        $this->assertSame(243000, app(MoneyAdvisorService::class)->report()['figures']['spend']);
+        $this->assertStringStartsWith('profile:', $this->question()['key']);
+    }
+
+    public function test_profile_questions_come_one_at_a_time(): void
+    {
+        $this->assertSame('profile:status', $this->question()['key']);
+        $this->post(route('advisor.answer'), ['question' => 'profile:status', 'answer' => 'pilote'])->assertSessionHas('status', 'Cette question n\'est plus d\'actualité.');
+        $this->post(route('advisor.answer'), ['question' => 'profile:status', 'answer' => 'salarie']);
+        $keys = $this->get(route('advisor'))->viewData('questions')->pluck('key');
+        $this->assertSame('profile:income', $keys[0]);
+        $this->assertNotContains('profile:vat', $keys); // seulement pour un auto-entrepreneur
+
+        $this->post(route('advisor.answer'), ['question' => 'profile:income', 'answer' => 'skip']);
+        $this->assertSame('profile:pay', $this->question()['key']);
+        $this->on('2026-12-20 10:00');
+        $this->assertSame('profile:income', $this->question()['key']); // reposée un mois plus tard
+        $this->post(route('advisor.answer'), ['question' => 'profile:children', 'answer' => '0']);
+        $this->assertSame('0', app(AdvisorProfile::class)->get('children'));
+    }
+
+    public function test_advice_is_followed_up(): void
+    {
+        $this->artisanScenario();
+        $shown = fn () => app(MoneyAdvisorService::class)->report()['advice']->pluck('key');
+        $this->post(route('advisor.follow'), ['advice' => 'wants', 'state' => 'done'])->assertSessionHas('status');
+        $this->post(route('advisor.follow'), ['advice' => 'safety', 'state' => 'later']);
+        $this->assertNotContains('wants', $shown());
+        $this->get(route('advisor'))->assertSee('2 conseils faits ou remis à plus tard');
+
+        // Une urgence revient après une semaine, le reste après un mois, avec un rappel.
+        $this->on('2026-11-23 10:00');
+        $this->assertContains('safety', $shown());
+        $this->assertNotContains('wants', $shown());
+        $this->post(route('advisor.follow'), ['advice' => 'wants', 'state' => 'show']);
+        $this->assertContains('wants', $shown());
+        $this->post(route('advisor.follow'), ['advice' => 'claims', 'state' => 'done']);
+        $this->on('2026-12-28 10:00');
+        $this->get(route('advisor'))->assertSee('Vous l\'aviez noté comme fait le 23/11', false);
+    }
+
+    public function test_how_much_to_pay_yourself_and_the_score_history(): void
+    {
+        $this->importedStatements();
+        $this->get(route('advisor'))->assertOk()->assertSee('Combien vous verser ce mois-ci');
+        // 6 000 € sur le compte pro, 1 500 € à garder ; fixe : 2 000 € + 10 % = 2 200 €.
+        $pay = app(MoneyAdvisorService::class)->report()['pay'];
+        $this->assertSame([600000, 150000, 450000, 220000, 0, 220000, 2], [$pay['cash'], $pay['keep'], $pay['available'], $pay['target'], $pay['paid'], $pay['amount'], $pay['months']]);
+
+        // Déjà versé 1 000 € : il reste 1 200 €. Puis un gros achat pro : plus que 300 € sans entamer l'avance.
+        $this->transfer($this->pro, $this->perso, '2026-11-03', 100000, 'Paie');
+        $this->assertSame(120000, app(MoneyAdvisorService::class)->report()['pay']['amount']);
+        $this->line($this->pro, '2026-11-10', -320000, 'ECHAFAUDAGE', 'Outillage');
+        $this->assertSame(30000, app(MoneyAdvisorService::class)->report()['pay']['amount']);
+
+        app(AdvisorMemory::class)->put('scores', ['2026-10' => 40]);
+        $this->get(route('advisor'))->assertSee('points depuis octobre');
     }
 }

@@ -105,6 +105,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/conseiller', Controllers\AdvisorController::class)->name('advisor');
         Route::get('/conseiller/questions', [Controllers\AdvisorController::class, 'profile'])->name('advisor.profile');
         Route::post('/conseiller/questions', [Controllers\AdvisorController::class, 'saveProfile'])->name('advisor.profile.store');
+        Route::post('/conseiller/reponse', [Controllers\AdvisorController::class, 'answer'])->name('advisor.answer');
+        Route::post('/conseiller/suivi', [Controllers\AdvisorController::class, 'follow'])->name('advisor.follow');
+        Route::post('/conseiller/moyennes', [Controllers\AdvisorController::class, 'countAgain'])->name('advisor.count');
         Route::get('/puis-je', Controllers\AffordController::class)->name('afford');
         Route::get('/patrimoine', Controllers\WealthController::class)->name('wealth');
 

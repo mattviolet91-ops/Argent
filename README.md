@@ -53,6 +53,10 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   épargne ailleurs, prévoyance, retraite, projets, rapport au risque) : objectif d'épargne
   selon le profil, mois creux préparés à l'avance, seuils 2026 de la micro-entreprise
   (TVA, plafond, compte dédié), prévoyance, retraite, projets (capacité d'emprunt…).
+  Une question à la fois sur la page : virements entre ses comptes arrivés par deux
+  relevés (repérés, puis liés après confirmation), opération exceptionnelle à mettre à
+  part, profil. Combien se verser ce mois-ci, suivi des conseils (fait, plus tard) et
+  évolution de la note.
 - « Puis-je me le permettre ? » : solde le plus bas à venir avec un achat (en une
   ou plusieurs fois), budget, épargne habituelle.
 - Crédits : capital restant, date de fin, intérêts restants, tableau d'amortissement,

@@ -11,6 +11,7 @@ use App\Models\MoneyPerson;
 use App\Models\MoneyRecurring;
 use App\Models\MoneyTransaction;
 use App\Support\Money;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -87,7 +88,15 @@ class MoneyAdvisorService
         private readonly MoneySubscriptionService $subscriptions,
         private readonly Settings $settings,
         private readonly AdvisorProfile $profile,
+        private readonly AdvisorMemory $memory,
+        private readonly MoneyOwnTransfers $transfers,
     ) {}
+
+    /** @var list<int> lignes de virements entre ses comptes, jamais comptées comme gagné ou dépensé */
+    private array $ignored = [];
+
+    /** @var list<int> opérations exceptionnelles, mises à part des moyennes */
+    private array $exceptional = [];
 
     /**
      * Le bilan : note, piliers, conseils (les plus urgents d'abord), points forts et chiffres clés.
@@ -99,6 +108,9 @@ class MoneyAdvisorService
         if ($this->report !== null) {
             return $this->report;
         }
+
+        $this->ignored = $this->transfers->pairs()->flatMap(fn ($p) => [$p['out'], $p['in']])->all();
+        $this->exceptional = array_map('intval', $this->memory->get('exceptional'));
 
         // Les 3 derniers mois complets (le mois en cours n'est pas fini).
         $to = today()->startOfMonth()->subDay();
@@ -119,7 +131,7 @@ class MoneyAdvisorService
             $pillars[] = $this->debt($f, $advice);
             $pillars[] = $this->cashflow($advice);
             $pillars[] = $this->spending($f, $from, $to, $advice);
-            $this->microEntrepreneur($advice);
+            $this->microEntrepreneur($f, $advice);
             $pillars[] = $this->pro($f, $advice);
             $this->seasonal($f, $advice);
             $this->subscriptionsAdvice($advice);
@@ -150,6 +162,11 @@ class MoneyAdvisorService
             fn ($a, $b) => ($b['gain'] ?? 0) <=> ($a['gain'] ?? 0),
         ])->values();
 
+        // Conseils faits ou remis à plus tard : cachés un temps, puis de retour s'ils sont toujours d'actualité.
+        $advice = $advice->map(fn ($item) => $item + ['followed' => $item['level'] === 'success' ? null : $this->memory->followed($item['key'])]);
+        $aside = $advice->filter(fn ($item) => $item['followed'] !== null && $item['followed']['hidden'])->values();
+        $advice = $advice->reject(fn ($item) => $item['followed'] !== null && $item['followed']['hidden'])->values();
+
         return $this->report = [
             'enough' => $months > 0,
             'months' => $months,
@@ -161,6 +178,9 @@ class MoneyAdvisorService
             'advice' => $advice->where('level', '!=', 'success')->values(),
             'plan' => $advice->where('level', '!=', 'success')->take(3)->values(),
             'strengths' => $advice->where('level', 'success')->values(),
+            'aside' => $aside,
+            'pay' => $months > 0 ? $this->payAdvice($f) : null,
+            'exceptional' => MoneyTransaction::query()->whereKey($this->exceptional)->betweenDates($from, today())->latest('occurred_on')->get(['id', 'label', 'amount', 'occurred_on']),
             'figures' => $f,
             'profile' => ['answered' => $this->profile->answered(), 'summary' => $this->profile->summary()],
         ];
@@ -193,18 +213,22 @@ class MoneyAdvisorService
      */
     private function figures(Carbon $from, Carbon $to, int $months): array
     {
-        $perso = $this->stats->totals('perso', $from, $to);
-        $pro = $this->stats->totals('pro', $from, $to);
-        $pay = $this->transfersBetween('pro', 'perso', $from, $to) - $this->transfersBetween('perso', 'pro', $from, $to);
+        $perso = $this->totals('perso', $from, $to);
+        $pro = $this->totals('pro', $from, $to);
 
         $accounts = $this->stats->accounts();
         $goalAccounts = MoneyGoal::query()->whereNull('archived_at')->whereNotNull('account_id')->pluck('account_id')->all();
-        $persoAccounts = $accounts->where('scope', 'perso');
+        // Un compte mixte est la poche perso : ce que l'activité y laisse sert à vivre.
+        $proAccounts = $accounts->filter(fn (MoneyAccount $a) => $a->scope === 'pro' && ! $a->mixed && in_array($a->group(), ['courant', 'epargne'], true));
+        $persoAccounts = $accounts->filter(fn (MoneyAccount $a) => $a->scope === 'perso' || $a->mixed);
+        $pay = $this->paidFromPro($from, $to);
+        $hasPro = $proAccounts->contains(fn (MoneyAccount $a) => (int) $a->current_balance !== 0)
+            || MoneyTransaction::query()->whereIn('account_id', $proAccounts->pluck('id'))->exists();
+
         $liquid = (int) $persoAccounts->filter(fn (MoneyAccount $a) => in_array($a->kind, self::LIQUID_KINDS, true) && ! in_array($a->id, $goalAccounts, true))->sum('current_balance')
             + $this->profile->outsideSavings();
         $current = (int) $persoAccounts->filter(fn (MoneyAccount $a) => $a->group() === 'courant')->sum('current_balance');
         $investments = $persoAccounts->filter(fn (MoneyAccount $a) => in_array($a->kind, self::INVESTMENT_KINDS, true));
-        $proCash = (int) $accounts->where('scope', 'pro')->filter(fn (MoneyAccount $a) => in_array($a->group(), ['courant', 'epargne'], true))->sum('current_balance');
 
         $credits = MoneyCredit::query()->whereNull('archived_at')->with('account')->get()->filter(fn (MoneyCredit $c) => $c->remaining() > 0);
         $persoCredits = $credits->filter(fn (MoneyCredit $c) => ($c->account?->scope ?? 'perso') === 'perso');
@@ -221,26 +245,100 @@ class MoneyAdvisorService
             'pay' => intdiv($pay, $months),
             'liquid' => $liquid,
             'current' => $current,
-            'pro_cash' => $proCash,
+            // null : pas de compte réservé à l'activité, la trésorerie pro ne se distingue pas.
+            'pro_cash' => $hasPro ? (int) $proAccounts->sum('current_balance') : null,
             'investments' => $investments,
             'credits' => $persoCredits,
             'credit_monthly' => (int) $persoCredits->sum(fn (MoneyCredit $c) => $c->monthly + $c->insurance),
         ];
     }
 
-    /** Virements de vos comptes d'un côté vers ceux de l'autre (pro → perso : ce que vous vous versez). */
-    private function transfersBetween(string $fromScope, string $toScope, Carbon $from, Carbon $to): int
+    /** Mouvements réels d'une vue sur une période, sans les virements entre ses comptes ni (pour les moyennes) l'exceptionnel. */
+    private function real(string $scope, Carbon $from, Carbon $to, bool $average = true): Builder
     {
-        return (int) DB::table('money_transactions as t')
+        return MoneyTransaction::query()->real()->inScope($scope)->betweenDates($from, $to)
+            ->whereNotIn('money_transactions.id', $average ? [...$this->ignored, ...$this->exceptional] : $this->ignored);
+    }
+
+    /** @return array{income: int, expense: int} */
+    private function totals(string $scope, Carbon $from, Carbon $to, bool $average = true): array
+    {
+        $row = $this->real($scope, $from, $to, $average)->toBase()
+            ->selectRaw('COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) as income, COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0) as expense')->first();
+
+        return ['income' => (int) $row->income, 'expense' => (int) $row->expense];
+    }
+
+    /**
+     * Entrées et sorties pro des 12 derniers mois complets, du plus ancien au plus récent.
+     *
+     * @return list<array{month: int, income: int, expense: int, net: int}>
+     */
+    private function proMonths(): array
+    {
+        $start = today()->startOfMonth()->subMonthsNoOverflow(12);
+        $rows = $this->real('pro', $start, today()->startOfMonth()->subDay(), false)->toBase()->groupBy('ym')
+            ->selectRaw('SUBSTR(occurred_on, 1, 7) as ym, SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) as income, SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) as expense')->get()->keyBy('ym');
+        $months = [];
+        for ($i = 0; $i < 12; $i++) {
+            $month = $start->copy()->addMonthsNoOverflow($i);
+            $row = $rows->get($month->format('Y-m'));
+            [$income, $expense] = [(int) ($row->income ?? 0), (int) ($row->expense ?? 0)];
+            $months[] = ['month' => (int) $month->month, 'income' => $income, 'expense' => $expense, 'net' => $income - $expense];
+        }
+
+        return $months;
+    }
+
+    /**
+     * Ce que l'activité vous a laissé pour vivre : virements du compte pro vers vos comptes
+     * perso (moins l'inverse), gain de l'activité sur un compte mixte, et dépenses perso
+     * payées directement par le compte pro.
+     */
+    private function paidFromPro(Carbon $from, Carbon $to): int
+    {
+        $pro = MoneyAccount::query()->where('scope', 'pro')->where('mixed', false)->pluck('id')->all();
+        $net = fn (iterable $moves) => collect($moves)->sum(fn ($m) => (in_array($m['to'], $pro, true) ? 0 : 1) === (in_array($m['from'], $pro, true) ? 0 : 1)
+            ? 0 : (in_array($m['from'], $pro, true) ? $m['amount'] : -$m['amount']));
+
+        $linked = DB::table('money_transactions as t')
             ->join('money_transactions as o', function ($join) {
                 $join->on('o.transfer_key', '=', 't.transfer_key')->whereColumn('o.id', '!=', 't.id');
             })
-            ->join('money_accounts as a', 'a.id', '=', 't.account_id')
-            ->join('money_accounts as b', 'b.id', '=', 'o.account_id')
             ->where('t.kind', 'transfer')->where('t.amount', '>', 0)
-            ->where('a.scope', $toScope)->where('b.scope', $fromScope)
             ->whereDate('t.occurred_on', '>=', $from)->whereDate('t.occurred_on', '<=', $to)
-            ->sum('t.amount');
+            ->get(['o.account_id as from', 't.account_id as to', 't.amount'])
+            ->map(fn ($r) => ['from' => (int) $r->from, 'to' => (int) $r->to, 'amount' => (int) $r->amount]);
+        $spotted = $this->transfers->pairs()->filter(fn ($p) => $p['date'] >= $from->toDateString() && $p['date'] <= $to->toDateString());
+
+        $mixed = (int) $this->real('pro', $from, $to)->whereNotIn('account_id', $pro)->sum('amount');
+        $direct = (int) -$this->real('perso', $from, $to)->whereIn('account_id', $pro)->where('amount', '<', 0)->sum('amount');
+
+        return (int) $net($linked) + (int) $net($spotted) + $mixed + $direct;
+    }
+
+    /**
+     * Combien se verser ce mois-ci : le fixe conseillé (dépenses perso + 10 %), sans entamer
+     * un mois de dépenses pro d'avance. null sans compte réservé à l'activité.
+     *
+     * @return array{cash: int, keep: int, available: int, target: int, paid: int, amount: int, months: int}|null
+     */
+    private function payAdvice(array $f): ?array
+    {
+        if ($f['pro_cash'] === null || $f['spend'] <= 0) {
+            return null;
+        }
+        $keep = $f['pro_expense'];
+        $available = max(0, $f['pro_cash'] - $keep);
+        $target = self::roundUp($f['spend'] * 1.1, 10000);
+        $paid = max(0, $this->paidFromPro(today()->startOfMonth(), today()));
+
+        return [
+            'cash' => $f['pro_cash'], 'keep' => $keep, 'available' => $available, 'target' => $target, 'paid' => $paid,
+            'amount' => (int) (floor(min(max(0, $target - $paid), $available) / 1000) * 1000),
+            // Combien de mois de ce fixe le compte pro peut payer sans nouvelle rentrée.
+            'months' => intdiv($available, max(1, $target)),
+        ];
     }
 
     // ---- Piliers ----
@@ -272,7 +370,8 @@ class MoneyAdvisorService
                 'Vous avez '.$this->m($f['liquid']).' d\'épargne disponible'.$outside.', soit '.$this->months($covered).' de vos dépenses perso ('.$this->m($f['spend']).' par mois). '
                     .'L\'objectif ('.$this->safetyReason().') : '.$this->m($target).'. Il manque '.$this->m($missing).'.',
                 'Vos rentrées dépendent des chantiers : sans réserve, un mois creux ou un client qui paie en retard se finit au découvert. C\'est la première chose à construire, avant tout placement.',
-                ($this->automaticSaving() ? 'Portez votre virement automatique vers le livret à ' : 'Programmez un virement automatique de ').$this->m($monthly).' par mois, juste après vos rentrées : objectif atteint en '.$this->duration((int) ceil($missing / $monthly)).'.',
+                ($f['saved'] <= 0 ? 'Ramenez d\'abord le mois à l\'équilibre, puis programmez un virement automatique de '
+                    : ($this->automaticSaving() ? 'Portez votre virement automatique vers le livret à ' : 'Programmez un virement automatique de ')).$this->m($monthly).' par mois, juste après vos rentrées : objectif atteint en '.$this->duration((int) ceil($missing / $monthly)).'.',
                 null, $url, 'Comptes');
         }
 
@@ -301,7 +400,7 @@ class MoneyAdvisorService
             $this->add($advice, 'saving', 'danger', 'Vous dépensez plus que ce qui arrive',
                 'En moyenne, '.$this->m($f['inflow']).' arrivent chaque mois sur vos comptes perso et '.$this->m($f['spend']).' en sortent : '.$this->m(-$f['saved']).' de trop par mois.',
                 'Ce trou est comblé par l\'épargne ou le découvert ; à ce rythme, il coûte '.$this->m(-$f['saved'] * 12).' par an.',
-                'Repérez 2 ou 3 postes à réduire (voir « Où part l\'argent » ci-dessous) et fixez-leur un budget.', -$f['saved'] * 12, route('categories.index'), 'Budgets');
+                'Repérez 2 ou 3 postes à réduire (voir « Où part l\'argent » dans le Résumé) et fixez-leur un budget.', -$f['saved'] * 12, route('categories.index'), 'Budgets');
         } elseif ($rate < self::SAVING_MIN) {
             $target = self::roundUp($f['inflow'] * self::SAVING_MIN / 100);
             $this->add($advice, 'saving', 'warning', 'Vous mettez '.$rate.' % de côté',
@@ -424,7 +523,9 @@ class MoneyAdvisorService
         if ($f['spend'] <= 0) {
             return null;
         }
-        $rows = $this->stats->byCategory('perso', $from, $to);
+        $names = MoneyCategory::query()->pluck('name', 'id');
+        $rows = $this->real('perso', $from, $to)->where('amount', '<', 0)->toBase()->groupBy('category_id')->selectRaw('category_id, SUM(-amount) as total')->get()
+            ->map(fn ($r) => ['id' => $r->category_id, 'name' => $names[$r->category_id] ?? 'Sans catégorie', 'amount' => (int) $r->total])->sortByDesc('amount')->values();
         $total = (int) $rows->sum('amount');
         $split = ['needs' => 0, 'wants' => 0, 'other' => 0];
         foreach ($rows as $row) {
@@ -500,7 +601,7 @@ class MoneyAdvisorService
     {
         $scores = [];
         // Matelas de trésorerie pro.
-        if ($f['pro_expense'] > 0) {
+        if ($f['pro_expense'] > 0 && $f['pro_cash'] !== null) {
             $months = $f['pro_cash'] / $f['pro_expense'];
             $scores[] = (int) round(min(100, $months / self::PRO_CUSHION_MONTHS * 100));
             if ($months < 1) {
@@ -515,7 +616,7 @@ class MoneyAdvisorService
         }
 
         // Rentrées pro irrégulières : se verser un montant fixe chaque mois.
-        $monthly = array_slice($this->stats->monthly('pro', 13), 0, 12);
+        $monthly = $this->proMonths();
         $active = array_values(array_filter($monthly, fn ($m) => $m['income'] > 0 || $m['expense'] > 0));
         if (count($active) >= 3 && $f['spend'] > 0) {
             // Ce que l'activité dégage (encaissé − dépensé) face à ce dont vous avez besoin pour vivre.
@@ -542,7 +643,7 @@ class MoneyAdvisorService
             $salary = self::roundUp($f['spend'] * 1.1, 10000);
             $this->add($advice, 'smoothing', $pay === 'when' || $pay === 'same' ? 'warning' : 'info', 'Rentrées qui varient : versez-vous un fixe',
                 (count($active) >= 4 ? 'Vos encaissements varient de '.$this->m((int) min($incomes)).' à '.$this->m((int) max($incomes)).' par mois. ' : 'Vos rentrées montent et descendent selon les chantiers. ')
-                    .'Versez-vous chaque mois le même montant du compte pro vers le compte perso, par exemple '.$this->m($salary).' (vos dépenses perso + 10 % d\'épargne), et laissez le reste sur le compte pro.'
+                    .($f['pro_cash'] === null ? 'Une fois l\'argent de l\'activité sur son propre compte, versez-vous' : 'Versez-vous').' chaque mois le même montant du compte pro vers le compte perso, par exemple '.$this->m($salary).' (vos dépenses perso + 10 % d\'épargne), et laissez le reste sur le compte pro.'
                     .($pay === 'when' ? ' Aujourd\'hui, vous vous versez de l\'argent « quand il y en a » : c\'est ce qui rend les fins de mois imprévisibles.' : ''),
                 'Les bons mois paient les mois creux : avec un « salaire » fixe, le budget perso ne dépend plus du calendrier des chantiers.',
                 'Programmez un virement fixe pro → perso le même jour chaque mois.', null, route('recurrings.index'), 'Fixes');
@@ -587,7 +688,7 @@ class MoneyAdvisorService
         }
 
         return $scores === [] ? null : ['key' => 'pro', 'label' => 'Activité pro', 'weight' => 10, 'score' => (int) round(array_sum($scores) / count($scores)),
-            'summary' => $f['pro_expense'] > 0 ? $this->months($f['pro_cash'] / $f['pro_expense']).' de trésorerie' : 'Encaissements suivis'];
+            'summary' => $f['pro_expense'] > 0 && $f['pro_cash'] !== null ? $this->months($f['pro_cash'] / $f['pro_expense']).' de trésorerie' : 'Encaissements suivis'];
     }
 
     // ---- Conseils hors note ----
@@ -628,7 +729,8 @@ class MoneyAdvisorService
         if ($f['spend'] <= 0) {
             return;
         }
-        $excess = $f['current'] - (int) round($f['spend'] * 1.5);
+        // Sans compte réservé à l'activité, une partie du solde sert à payer les prochains chantiers.
+        $excess = $f['current'] - (int) round($f['spend'] * 1.5) - ($f['pro_cash'] === null ? $f['pro_expense'] * self::PRO_CUSHION_MONTHS : 0);
         if ($excess < 100000) {
             return;
         }
@@ -696,7 +798,7 @@ class MoneyAdvisorService
      */
     public function suggestedLowMonths(): array
     {
-        $months = array_slice($this->stats->monthly('pro', 13), 0, 12);
+        $months = $this->proMonths();
         $active = array_filter($months, fn ($m) => $m['income'] > 0 || $m['expense'] > 0);
         if (count($active) < 8) {
             return [];
@@ -705,7 +807,7 @@ class MoneyAdvisorService
         $low = [];
         foreach ($months as $m) {
             if ($m['income'] < $mean * 0.5) {
-                $low[] = (int) $m['month']->month;
+                $low[] = $m['month'];
             }
         }
         sort($low);
@@ -754,7 +856,7 @@ class MoneyAdvisorService
     }
 
     /** Auto-entrepreneur : seuils de TVA et du régime, compte bancaire dédié (seuils 2026). */
-    private function microEntrepreneur(Collection $advice): void
+    private function microEntrepreneur(array $f, Collection $advice): void
     {
         if (! $this->profile->micro()) {
             return;
@@ -762,8 +864,8 @@ class MoneyAdvisorService
         $mixed = $this->profile->get('activity') === 'mixed';
         [$vat, $vatMax, $ceiling] = $mixed ? [self::VAT_MIXED, self::VAT_MIXED_MAX, self::MICRO_MIXED] : [self::VAT_SERVICES, self::VAT_SERVICES_MAX, self::MICRO_SERVICES];
         $year = today()->year;
-        $ytd = $this->stats->totals('pro', today()->startOfYear(), today())['income'];
-        $last = $this->stats->totals('pro', today()->subYearNoOverflow()->startOfYear(), today()->subYearNoOverflow()->endOfYear())['income'];
+        $ytd = $this->totals('pro', today()->startOfYear(), today(), false)['income'];
+        $last = $this->totals('pro', today()->subYearNoOverflow()->startOfYear(), today()->subYearNoOverflow()->endOfYear(), false)['income'];
         // Projection sur l'année (pas avant février : trop tôt pour dire).
         $projected = today()->month >= 2 ? (int) round($ytd / (today()->dayOfYear / (today()->isLeapYear() ? 366 : 365))) : $ytd;
         $labour = $mixed ? ' La main-d\'œuvre seule doit aussi rester sous '.$this->m(self::VAT_SERVICES).'.' : '';
@@ -801,7 +903,7 @@ class MoneyAdvisorService
         }
 
         // Compte bancaire dédié : obligatoire après 2 années civiles à plus de 10 000 €.
-        $hasPro = MoneyAccount::query()->active()->where('scope', 'pro')->exists();
+        $hasPro = $f['pro_cash'] !== null;
         if ($last > self::DEDICATED_ACCOUNT && $ytd > self::DEDICATED_ACCOUNT && ($this->profile->get('pay') === 'same' || ! $hasPro)) {
             $this->add($advice, 'dedicated_account', 'warning', 'Compte bancaire dédié obligatoire',
                 'Plus de '.$this->m(self::DEDICATED_ACCOUNT).' encaissés en '.($year - 1).' et en '.$year.' : en micro-entreprise, un compte réservé à l\'activité devient obligatoire (un second compte perso suffit).',
@@ -865,7 +967,7 @@ class MoneyAdvisorService
                 'C\'est votre crédit le plus cher ('.number_format($first->rate / 100, 2, ',', ' ').' %). Payez les autres normalement et mettez tout ce que vous pouvez en plus sur celui-ci.',
                 'Rembourser d\'abord le taux le plus élevé est la méthode qui coûte le moins d\'intérêts.', 'Demandez à la banque les conditions d\'un remboursement anticipé.', null, route('credits.show', $first), 'Voir le crédit');
         }
-        if (in_array('business', $projects, true) && $f['pro_expense'] > 0) {
+        if (in_array('business', $projects, true) && $f['pro_expense'] > 0 && $f['pro_cash'] !== null) {
             $this->add($advice, 'project_business', 'info', 'Développer l\'activité : gardez une avance',
                 'Avant d\'acheter du matériel ou d\'embaucher, gardez au moins '.self::PRO_CUSHION_MONTHS.' mois de dépenses pro en trésorerie ('.$this->m($f['pro_expense'] * self::PRO_CUSHION_MONTHS).') ; aujourd\'hui : '.$this->m($f['pro_cash']).'.',
                 'Une embauche ou un gros matériel ajoute des charges tous les mois, même les mois creux.',
@@ -963,7 +1065,8 @@ class MoneyAdvisorService
     /** Arrondi au-dessus (par défaut à la dizaine d'euros). */
     private static function roundUp(float|int $cents, int $step = 1000): int
     {
-        return (int) (ceil($cents / $step) * $step);
+        // Au centime d'abord : 2 000 € × 1,1 donne 2 200,0000003 €, à ne pas monter au palier suivant.
+        return (int) (ceil(round($cents) / $step) * $step);
     }
 
     /** Montant arrondi à l'euro, flouté en mode discret. */
@@ -985,7 +1088,7 @@ class MoneyAdvisorService
     private function months(float $months): string
     {
         if ($months < 0.95) {
-            return $months < 0.1 ? 'moins d\'une semaine' : number_format($months, 1, ',', ' ').' mois';
+            return $months < 0.05 ? '0 mois' : number_format($months, 1, ',', ' ').' mois';
         }
 
         return number_format($months, $months >= 9.95 ? 0 : 1, ',', ' ').' mois';
