@@ -6,6 +6,7 @@ use App\Http\Controllers\ClassifyController;
 use App\Models\MoneyGoal;
 use App\Models\MoneyTransaction;
 use App\Models\MoneyWidgetKey;
+use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -175,10 +176,7 @@ class MoneyWidgetService
     /** 324512 → « 3 245 € » (à l'euro près) ; avec le signe : « +3 245 € », « −80 € ». */
     public static function euros(int $cents, bool $sign = false): string
     {
-        $euros = (int) round(abs($cents) / 100);
-        $prefix = $cents < 0 && $euros > 0 ? '−' : ($sign && $euros > 0 ? '+' : '');
-
-        return $prefix.number_format($euros, 0, ',', "\u{202F}")."\u{00A0}€";
+        return Money::rounded($cents, $sign);
     }
 
     /** Pour le petit rond de l'écran verrouillé : « 3 245 € », « 32,4 k€ », « 1,2 M€ ». */

@@ -16,6 +16,15 @@ final class Money
         return $sign.$formatted.($withSymbol ? "\u{00A0}€" : '');
     }
 
+    /** 324512 → « 3 245 € » (à l'euro près) ; avec le signe : « +3 245 € », « −80 € ». */
+    public static function rounded(int $cents, bool $sign = false): string
+    {
+        $euros = (int) round(abs($cents) / 100);
+        $prefix = $cents < 0 && $euros > 0 ? '−' : ($sign && $euros > 0 ? '+' : '');
+
+        return $prefix.number_format($euros, 0, ',', "\u{202F}")."\u{00A0}€";
+    }
+
     /** Pour les SMS, notifications et emails texte : espaces ordinaires. */
     public static function plain(int $cents): string
     {

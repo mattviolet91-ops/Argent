@@ -44,6 +44,11 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
 - Notes de frais : dépense pro payée avec un compte perso, comptée en pro, suivie
   jusqu'au virement de remboursement.
 - Hausse de prix d'un abonnement repérée à l'import du relevé (les Fixes suivent).
+- Conseiller : bilan de santé financière noté sur 100 (épargne de précaution, taux
+  d'épargne, endettement, découvert à venir, dépenses, activité pro), plan d'action des
+  3 priorités et conseils chiffrés comme chez un conseiller (6 mois d'épargne pour un
+  artisan, se verser un fixe quand les rentrées varient, 50/30/20, crédit le plus cher,
+  factures en retard, abonnements, argent qui dort…). Calculé dans l'app, rien ne sort.
 - « Puis-je me le permettre ? » : solde le plus bas à venir avec un achat (en une
   ou plusieurs fois), budget, épargne habituelle.
 - Crédits : capital restant, date de fin, intérêts restants, tableau d'amortissement,

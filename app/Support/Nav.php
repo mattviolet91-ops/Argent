@@ -28,6 +28,7 @@ final class Nav
                 ['purchases.index', 'Garanties', 'shield', 'purchases.*'],
             ],
             'Analyses' => [
+                ['advisor', 'Conseiller', 'bulb', 'advisor'],
                 ['trends', 'Tendances', 'trend', 'trends'],
                 ['reports.index', 'Bilans', 'book', 'reports.*'],
                 ['wealth', 'Patrimoine', 'bank', 'wealth'],

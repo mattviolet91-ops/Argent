@@ -7,6 +7,7 @@ use App\Http\Controllers\Concerns\ResolvesPeriod;
 use App\Models\MoneyGoal;
 use App\Models\MoneyPerson;
 use App\Models\MoneyTransaction;
+use App\Services\MoneyAdvisorService;
 use App\Services\MoneyAlertService;
 use App\Services\MoneyStatsService;
 use App\Services\MoneySubscriptionService;
@@ -73,6 +74,7 @@ class DashboardController extends Controller
             'trends' => $trends->notable($scope, limit: 3),
             'subscriptions' => $subscriptions->count(),
             'toClassify' => ClassifyController::pending()->count(),
+            'advisor' => app(MoneyAdvisorService::class)->report(),
             'people' => $people,
             'owedToMe' => (int) $people->sum(fn (MoneyPerson $p) => max(0, $p->balance())),
             'iOwe' => (int) $people->sum(fn (MoneyPerson $p) => max(0, -$p->balance())),

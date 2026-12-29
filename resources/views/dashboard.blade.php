@@ -42,6 +42,17 @@
         </a>
     @endif
 
+    @if ($advisor['enough'] && $advisor['score'] !== null)
+        @php [$gradeLabel, $gradeClass] = $advisor['grade']; $next = $advisor['plan']->first(); @endphp
+        <a class="card advisor-card" href="{{ route('advisor') }}">
+            <span class="score-ring score-{{ $gradeClass }}" style="--p: {{ $advisor['score'] }}" aria-hidden="true"><span><strong>{{ $advisor['score'] }}</strong><small>/100</small></span></span>
+            <span>
+                <strong>Votre conseiller · {{ $gradeLabel }}</strong>
+                <p class="small muted">{!! $next ? 'À faire : '.$next['title'] : 'Rien d\'urgent. Voir le bilan complet.' !!}</p>
+            </span>
+        </a>
+    @endif
+
     @if ($subscriptions)
         <a class="alert alert-info money-alert" href="{{ route('recurrings.index') }}#abonnements">
             <strong>{{ $subscriptions }} abonnement{{ $subscriptions > 1 ? 's' : '' }} repéré{{ $subscriptions > 1 ? 's' : '' }}</strong> dans vos relevés : {{ $subscriptions > 1 ? 'les ' : 'l\'' }}ajouter aux Fixes ?

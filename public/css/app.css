@@ -1193,3 +1193,43 @@ body { overflow-x: clip; }
 .import-password summary, .import-report summary { cursor: pointer; color: var(--text-muted); }
 .import-password .field { margin-top: .5rem; max-width: 22rem; }
 .import-report textarea { width: 100%; margin: .5rem 0; font: .75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow: auto; }
+
+/* Conseiller */
+.advisor-top { margin-bottom: 1rem; }
+.advisor-score { display: flex; gap: 1.25rem; align-items: center; }
+.advisor-score h2 { margin: 0 0 .25rem; }
+.score-ring { --p: 0; --c: var(--accent); flex: none; width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center;
+    background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--border) 0); }
+.score-ring > span { width: 86px; height: 86px; border-radius: 50%; background: var(--surface); display: flex; align-items: baseline; justify-content: center; padding-top: 26px; box-sizing: border-box; }
+.score-ring strong { font-family: var(--font-heading); font-size: 1.75rem; line-height: 1; }
+.score-ring small { color: var(--text-muted); margin-left: 1px; }
+.score-success { --c: var(--success); }
+.score-info { --c: var(--accent); }
+.score-warning { --c: var(--warning); }
+.score-danger { --c: var(--danger); }
+.advisor-pillars { list-style: none; margin: 0; padding: 0; display: grid; gap: .875rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.advisor-pillar-head { display: flex; justify-content: space-between; gap: .5rem; font-weight: 600; }
+.advisor-plan { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); counter-reset: plan; }
+.advisor-plan li { display: flex; flex-direction: column; align-items: flex-start; gap: .375rem; counter-increment: plan; position: relative; padding-right: 2.5rem; }
+.advisor-plan li p { margin: 0; }
+.advisor-plan li::before { content: counter(plan); position: absolute; top: .75rem; right: 1rem; font-family: var(--font-heading); font-weight: 700; font-size: 1.5rem; color: var(--border); }
+.advisor-plan h3, .advisor-item h3 { margin: 0; font-size: 1rem; }
+.advisor-action { display: flex; gap: .375rem; align-items: flex-start; font-weight: 600; margin: 0; }
+.advisor-action .icon { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--brand-accent); }
+.advisor-item { padding: .875rem 1rem; display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.advisor-item p { margin: 0; }
+.advisor-item-head { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+.advisor-item details summary { cursor: pointer; color: var(--text-muted); }
+.advisor-item details p { margin-top: .375rem; }
+.advisor-danger { border-left: 4px solid var(--danger); }
+.advisor-warning { border-left: 4px solid var(--warning); }
+.advisor-info { border-left: 4px solid var(--accent); }
+.advisor-success { border-left: 4px solid var(--success); }
+.advisor-card { display: flex; gap: 1rem; align-items: center; text-decoration: none; color: inherit; margin-bottom: 1rem; }
+.advisor-card:hover { border-color: var(--brand-accent); }
+.advisor-card .score-ring { width: 64px; height: 64px; }
+.advisor-card .score-ring > span { width: 50px; height: 50px; padding-top: 14px; }
+.advisor-card .score-ring strong { font-size: 1.125rem; }
+.advisor-card .score-ring small { display: none; }
+.advisor-card p { margin: .125rem 0 0; }
+@media (max-width: 420px) { .advisor-score { flex-direction: column; align-items: flex-start; } }
