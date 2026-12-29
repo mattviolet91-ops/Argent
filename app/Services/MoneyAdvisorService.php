@@ -27,10 +27,7 @@ use Illuminate\Support\Str;
  */
 class MoneyAdvisorService
 {
-    /** Épargne de précaution conseillée à un indépendant, en mois de dépenses perso. */
-    public const SAFETY_MONTHS = 6;
-
-    /** En dessous : l'épargne de précaution est trop mince. */
+    /** En dessous : l'épargne de précaution est trop mince (l'objectif dépend du profil). */
     public const SAFETY_MIN_MONTHS = 3;
 
     /** Trésorerie pro conseillée, en mois de dépenses pro. */
@@ -45,6 +42,24 @@ class MoneyAdvisorService
     public const DEBT_WATCH = 25;
 
     public const DEBT_MAX = 35;
+
+    /**
+     * Micro-entreprise, seuils 2026 (service-public.fr ; revus tous les 3 ans) : franchise de
+     * TVA (année d'avant / dépassement immédiat), plafond du régime, compte bancaire dédié.
+     */
+    public const VAT_SERVICES = 3750000;
+
+    public const VAT_SERVICES_MAX = 4125000;
+
+    public const VAT_MIXED = 8500000;
+
+    public const VAT_MIXED_MAX = 9350000;
+
+    public const MICRO_SERVICES = 8360000;
+
+    public const MICRO_MIXED = 20310000;
+
+    public const DEDICATED_ACCOUNT = 1000000;
 
     /** Catégories « essentielles » et « envies » (règle 50 / 30 / 20), d'après leur nom. */
     private const NEEDS = ['logement', 'loyer', 'credit', 'courses', 'aliment', 'supermarche', 'energie', 'eau', 'electric', 'gaz', 'assurance',
@@ -71,6 +86,7 @@ class MoneyAdvisorService
         private readonly MoneyTrendService $trends,
         private readonly MoneySubscriptionService $subscriptions,
         private readonly Settings $settings,
+        private readonly AdvisorProfile $profile,
     ) {}
 
     /**
@@ -103,13 +119,17 @@ class MoneyAdvisorService
             $pillars[] = $this->debt($f, $advice);
             $pillars[] = $this->cashflow($advice);
             $pillars[] = $this->spending($f, $from, $to, $advice);
+            $this->microEntrepreneur($advice);
             $pillars[] = $this->pro($f, $advice);
+            $this->seasonal($f, $advice);
             $this->subscriptionsAdvice($advice);
             $this->yearlyBills($advice);
             $this->idleMoney($f, $advice);
             $this->investments($f, $advice);
             $this->goalsAdvice($advice);
+            $this->projects($f, $advice);
         }
+        $this->protection($f, $advice);
         $this->housekeeping($f, $advice);
 
         $pillars = array_values(array_filter($pillars));
@@ -121,7 +141,7 @@ class MoneyAdvisorService
             $score = min($score, 74);
         }
         $safety = collect($pillars)->firstWhere('key', 'safety');
-        if ($score !== null && $safety && $safety['score'] < self::SAFETY_MIN_MONTHS / self::SAFETY_MONTHS * 100) {
+        if ($score !== null && $safety && $safety['covered'] < self::SAFETY_MIN_MONTHS) {
             $score = min($score, 59);
         }
 
@@ -142,6 +162,7 @@ class MoneyAdvisorService
             'plan' => $advice->where('level', '!=', 'success')->take(3)->values(),
             'strengths' => $advice->where('level', 'success')->values(),
             'figures' => $f,
+            'profile' => ['answered' => $this->profile->answered(), 'summary' => $this->profile->summary()],
         ];
     }
 
@@ -179,7 +200,8 @@ class MoneyAdvisorService
         $accounts = $this->stats->accounts();
         $goalAccounts = MoneyGoal::query()->whereNull('archived_at')->whereNotNull('account_id')->pluck('account_id')->all();
         $persoAccounts = $accounts->where('scope', 'perso');
-        $liquid = (int) $persoAccounts->filter(fn (MoneyAccount $a) => in_array($a->kind, self::LIQUID_KINDS, true) && ! in_array($a->id, $goalAccounts, true))->sum('current_balance');
+        $liquid = (int) $persoAccounts->filter(fn (MoneyAccount $a) => in_array($a->kind, self::LIQUID_KINDS, true) && ! in_array($a->id, $goalAccounts, true))->sum('current_balance')
+            + $this->profile->outsideSavings();
         $current = (int) $persoAccounts->filter(fn (MoneyAccount $a) => $a->group() === 'courant')->sum('current_balance');
         $investments = $persoAccounts->filter(fn (MoneyAccount $a) => in_array($a->kind, self::INVESTMENT_KINDS, true));
         $proCash = (int) $accounts->where('scope', 'pro')->filter(fn (MoneyAccount $a) => in_array($a->group(), ['courant', 'epargne'], true))->sum('current_balance');
@@ -223,36 +245,38 @@ class MoneyAdvisorService
 
     // ---- Piliers ----
 
-    /** Épargne de précaution : de quoi tenir 6 mois sans rentrée (chantier annulé, arrêt maladie…). */
+    /** Épargne de précaution : de quoi tenir plusieurs mois sans rentrée (chantier annulé, arrêt maladie…). */
     private function safety(array $f, Collection $advice): ?array
     {
         if ($f['spend'] <= 0) {
             return null;
         }
-        $target = $f['spend'] * self::SAFETY_MONTHS;
+        $goal = $this->profile->safetyMonths();
+        $target = $f['spend'] * $goal;
         $covered = $f['liquid'] / $f['spend'];
         $missing = max(0, $target - $f['liquid']);
-        $score = (int) round(min(100, $covered / self::SAFETY_MONTHS * 100));
+        $score = (int) round(min(100, $covered / $goal * 100));
         $summary = $this->months($covered).' de dépenses de côté';
         $url = route('accounts.index');
+        $outside = $this->profile->outsideSavings() > 0 ? ' (dont '.$this->m($this->profile->outsideSavings()).' hors de l\'app)' : '';
 
-        if ($covered >= self::SAFETY_MONTHS) {
+        if ($covered >= $goal) {
             $this->add($advice, 'safety', 'success', 'Épargne de précaution complète',
-                'Vos livrets couvrent '.$this->months($covered).' de dépenses perso ('.$this->m($f['liquid']).') : c\'est le matelas conseillé à un indépendant.',
+                'Votre épargne disponible couvre '.$this->months($covered).' de dépenses perso ('.$this->m($f['liquid']).$outside.') : c\'est le matelas conseillé ('.$this->safetyReason().').',
                 'Un imprévu (chantier annulé, arrêt maladie, panne du camion) ne vous mettra pas en difficulté.', null, null, $url, 'Comptes');
         } else {
             // Ce qui est réaliste chaque mois : ce qui reste déjà, ou au moins 10 % de ce qui arrive.
             $monthly = self::roundUp(max(5000, $f['saved'] > 0 ? $f['saved'] : $f['inflow'] * self::SAVING_MIN / 100));
             $this->add($advice, 'safety', $covered < self::SAFETY_MIN_MONTHS ? 'danger' : 'warning',
-                'Épargne de précaution : '.$this->months($covered).' sur '.self::SAFETY_MONTHS,
-                'Vous avez '.$this->m($f['liquid']).' disponibles sur vos livrets, soit '.$this->months($covered).' de vos dépenses perso ('.$this->m($f['spend']).' par mois). '
-                    .'L\'objectif pour un artisan : '.$this->m($target).'. Il manque '.$this->m($missing).'.',
+                'Épargne de précaution : '.$this->months($covered).' sur '.$goal,
+                'Vous avez '.$this->m($f['liquid']).' d\'épargne disponible'.$outside.', soit '.$this->months($covered).' de vos dépenses perso ('.$this->m($f['spend']).' par mois). '
+                    .'L\'objectif ('.$this->safetyReason().') : '.$this->m($target).'. Il manque '.$this->m($missing).'.',
                 'Vos rentrées dépendent des chantiers : sans réserve, un mois creux ou un client qui paie en retard se finit au découvert. C\'est la première chose à construire, avant tout placement.',
                 ($this->automaticSaving() ? 'Portez votre virement automatique vers le livret à ' : 'Programmez un virement automatique de ').$this->m($monthly).' par mois, juste après vos rentrées : objectif atteint en '.$this->duration((int) ceil($missing / $monthly)).'.',
                 null, $url, 'Comptes');
         }
 
-        return ['key' => 'safety', 'label' => 'Épargne de précaution', 'weight' => 25, 'score' => $score, 'summary' => $summary];
+        return ['key' => 'safety', 'label' => 'Épargne de précaution', 'weight' => 25, 'score' => $score, 'summary' => $summary, 'covered' => $covered];
     }
 
     /** Taux d'épargne : la part de ce qui arrive qui reste à la fin du mois. */
@@ -291,7 +315,7 @@ class MoneyAdvisorService
                 'Un bon taux d\'épargne est le meilleur indicateur de santé financière, devant le montant des revenus.', null, null, null, null);
         }
         // Se payer en premier : l'épargne part en début de mois, pas avec ce qui reste.
-        $safetyDone = $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * self::SAFETY_MONTHS;
+        $safetyDone = $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * $this->profile->safetyMonths();
         if (! $auto && $rate >= 0 && $safetyDone) {
             $amount = self::roundUp(max(5000, min(max($f['saved'], 0), $f['inflow'] * self::SAVING_MIN / 100)));
             $this->add($advice, 'autosave', 'info', 'Payez-vous en premier',
@@ -337,7 +361,7 @@ class MoneyAdvisorService
         $expensive = $credits->sortByDesc('rate')->first();
         if ($expensive && $expensive->rate >= 400) {
             $interest = $expensive->remainingInterest();
-            $done = $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * self::SAFETY_MONTHS;
+            $done = $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * $this->profile->safetyMonths();
             // Remboursement anticipé : à faire maintenant si l'épargne de précaution est là, sinon plus tard.
             $this->add($advice, 'expensive_credit', $done ? 'warning' : 'info',
                 '« '.e($expensive->name).' » à '.number_format($expensive->rate / 100, 2, ',', ' ').' %',
@@ -504,18 +528,30 @@ class MoneyAdvisorService
                     'Revoyez vos prix (marge sur les matériaux, taux horaire) sur les prochains devis.', ($f['spend'] - $net) * 12, route('tags.index'), 'Chantiers et projets');
             }
         }
-        if (count($active) >= 4) {
-            $incomes = array_column($active, 'income');
-            $mean = array_sum($incomes) / count($incomes);
-            $sd = sqrt(array_sum(array_map(fn ($v) => ($v - $mean) ** 2, $incomes)) / count($incomes));
-            if ($mean > 0 && $sd / $mean > 0.35) {
-                $salary = self::roundUp($f['spend'] * 1.1, 10000);
-                $this->add($advice, 'smoothing', 'info', 'Rentrées pro irrégulières : versez-vous un fixe',
-                    'Vos encaissements varient de '.$this->m((int) min($incomes)).' à '.$this->m((int) max($incomes)).' par mois. '
-                        .'Versez-vous chaque mois le même montant du compte pro vers le compte perso, par exemple '.$this->m($salary).' (vos dépenses perso + 10 % d\'épargne), et laissez le reste sur le compte pro.',
-                    'Les bons mois paient les mois creux : avec un « salaire » fixe, le budget perso ne dépend plus du calendrier des chantiers.',
-                    'Programmez un virement fixe pro → perso le même jour chaque mois.', null, route('recurrings.index'), 'Fixes');
-            }
+        // Rentrées qui montent et descendent (vu dans les chiffres, ou dit dans le questionnaire).
+        $incomes = array_column($active, 'income');
+        $mean = $incomes ? array_sum($incomes) / count($incomes) : 0;
+        $sd = $incomes ? sqrt(array_sum(array_map(fn ($v) => ($v - $mean) ** 2, $incomes)) / count($incomes)) : 0;
+        $irregular = (count($active) >= 4 && $mean > 0 && $sd / $mean > 0.35) || in_array($this->profile->get('income'), ['irregular', 'seasonal'], true);
+        $pay = $this->profile->get('pay');
+        if ($pay === 'fixed') {
+            $this->add($advice, 'smoothing', 'success', 'Vous vous versez un revenu fixe',
+                'C\'est la bonne pratique quand les rentrées varient : vos dépenses perso ne dépendent pas du calendrier des chantiers.',
+                'Les bons mois remplissent le compte pro, qui paie les mois creux.', null, null, null, null);
+        } elseif ($irregular && $f['spend'] > 0) {
+            $salary = self::roundUp($f['spend'] * 1.1, 10000);
+            $this->add($advice, 'smoothing', $pay === 'when' || $pay === 'same' ? 'warning' : 'info', 'Rentrées qui varient : versez-vous un fixe',
+                (count($active) >= 4 ? 'Vos encaissements varient de '.$this->m((int) min($incomes)).' à '.$this->m((int) max($incomes)).' par mois. ' : 'Vos rentrées montent et descendent selon les chantiers. ')
+                    .'Versez-vous chaque mois le même montant du compte pro vers le compte perso, par exemple '.$this->m($salary).' (vos dépenses perso + 10 % d\'épargne), et laissez le reste sur le compte pro.'
+                    .($pay === 'when' ? ' Aujourd\'hui, vous vous versez de l\'argent « quand il y en a » : c\'est ce qui rend les fins de mois imprévisibles.' : ''),
+                'Les bons mois paient les mois creux : avec un « salaire » fixe, le budget perso ne dépend plus du calendrier des chantiers.',
+                'Programmez un virement fixe pro → perso le même jour chaque mois.', null, route('recurrings.index'), 'Fixes');
+        }
+        if ($pay === 'same' && ! $advice->contains('key', 'dedicated_account')) {
+            $this->add($advice, 'separate', 'info', 'Séparez votre argent perso et pro',
+                'Vous m\'avez dit que perso et pro passent par le même compte. Un compte dédié à l\'activité (même un second compte perso) rend tout plus clair : ce que rapportent les chantiers, ce que vous vous versez, ce qui reste.',
+                'Mélangés, les deux budgets se cachent l\'un l\'autre : on croit avoir de l\'argent alors qu\'il est déjà dû aux fournisseurs.',
+                'Ouvrez un compte pour l\'activité et ajoutez-le dans Comptes.', null, route('accounts.index'), 'Comptes');
         }
 
         // Ce que les clients doivent (app de devis).
@@ -596,7 +632,7 @@ class MoneyAdvisorService
         if ($excess < 100000) {
             return;
         }
-        $safetyGap = max(0, $f['spend'] * self::SAFETY_MONTHS - $f['liquid']);
+        $safetyGap = max(0, $f['spend'] * $this->profile->safetyMonths() - $f['liquid']);
         if ($safetyGap > 0) {
             $move = self::roundUp(min($excess, $safetyGap), 10000);
             $this->add($advice, 'idle', 'info', $this->m($move).' à placer sur un livret',
@@ -605,7 +641,7 @@ class MoneyAdvisorService
         } else {
             $this->add($advice, 'idle', 'info', $this->m(self::roundUp($excess, 10000)).' dorment sur le compte courant',
                 'Votre épargne de précaution est faite et le compte courant garde '.$this->m($excess).' de plus que le nécessaire.',
-                'Pour un projet à plus de 5 ans, un placement à long terme (assurance-vie, PEA, PER) a toutes les chances de faire mieux qu\'un livret. Prenez conseil auprès d\'un professionnel agréé avant d\'investir.',
+                'Pour un projet à plus de 5 ans, '.$this->placement().' a toutes les chances de faire mieux qu\'un livret. Prenez conseil auprès d\'un professionnel agréé avant d\'investir.',
                 'Décidez d\'un objectif pour cet argent (projet, retraite, immobilier).', null, route('goals.index'), 'Objectifs');
         }
     }
@@ -622,11 +658,226 @@ class MoneyAdvisorService
                 'Ces placements peuvent perdre plus de la moitié de leur valeur en quelques mois : un conseiller recommande de ne pas y mettre plus de 5 à 10 % de son épargne.',
                 'Ne renforcez pas ; si possible, rééquilibrez vers des placements moins risqués.', null, route('accounts.index'), 'Comptes');
         }
-        if ($f['spend'] > 0 && $f['liquid'] >= $f['spend'] * self::SAFETY_MONTHS && $investments->where('kind', 'retraite')->isEmpty() && $investments->where('kind', 'assurance_vie')->isEmpty()) {
+        if ($this->profile->get('retirement') === null && $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * $this->profile->safetyMonths() && $investments->where('kind', 'retraite')->isEmpty() && $investments->where('kind', 'assurance_vie')->isEmpty()) {
             $this->add($advice, 'retirement', 'info', 'Pensez à votre retraite',
                 'Votre épargne de précaution est faite, mais aucun compte d\'épargne retraite ou d\'assurance-vie n\'est suivi dans l\'app.',
                 'La retraite d\'un artisan est souvent modeste : commencer tôt, même avec de petits versements réguliers, change beaucoup sur 20 ans.',
                 'Renseignez-vous sur un PER ou une assurance-vie auprès d\'un conseiller agréé.', null, route('accounts.index'), 'Comptes');
+        }
+    }
+
+    /** Pourquoi cet objectif d'épargne de précaution (d'après le questionnaire). */
+    private function safetyReason(): string
+    {
+        $reason = $this->profile->safetyMonths().' mois pour '.($this->profile->independent() ? 'un indépendant aux rentrées qui varient' : 'un salarié aux rentrées régulières');
+        if ((int) $this->profile->get('children', 0) > 0 && $this->profile->get('household') !== 'couple2') {
+            $reason .= ', dont un de plus pour les enfants';
+        }
+
+        return $reason;
+    }
+
+    /** Placement à long terme qui correspond au rapport au risque déclaré. */
+    private function placement(): string
+    {
+        return match ($this->profile->get('risk')) {
+            'prudent' => 'un placement sans risque de perte (fonds en euros d\'une assurance-vie)',
+            'balanced' => 'une assurance-vie qui mélange fonds en euros et unités de compte',
+            'dynamic' => 'un placement en actions sur le long terme (PEA, unités de compte), en acceptant des baisses passagères',
+            default => 'un placement à long terme (assurance-vie, PEA, PER)',
+        };
+    }
+
+    /**
+     * Mois creux d'après les encaissements pro des 12 derniers mois : ceux sous la moitié
+     * de la moyenne (seulement avec assez d'historique).
+     *
+     * @return list<int>
+     */
+    public function suggestedLowMonths(): array
+    {
+        $months = array_slice($this->stats->monthly('pro', 13), 0, 12);
+        $active = array_filter($months, fn ($m) => $m['income'] > 0 || $m['expense'] > 0);
+        if (count($active) < 8) {
+            return [];
+        }
+        $mean = array_sum(array_column($active, 'income')) / count($active);
+        $low = [];
+        foreach ($months as $m) {
+            if ($m['income'] < $mean * 0.5) {
+                $low[] = (int) $m['month']->month;
+            }
+        }
+        sort($low);
+
+        return count($low) >= 1 && count($low) <= 4 ? $low : [];
+    }
+
+    /** Mois creux à venir : les préparer avant qu'ils arrivent. */
+    private function seasonal(array $f, Collection $advice): void
+    {
+        $months = $this->profile->lowMonths();
+        $guessed = false;
+        if ($months === [] && in_array($this->profile->get('income'), [null, 'seasonal', 'irregular'], true)) {
+            [$months, $guessed] = [$this->suggestedLowMonths(), true];
+        }
+        if ($months === [] || $f['spend'] <= 0) {
+            return;
+        }
+        // La prochaine période creuse dans les 5 mois, et combien de mois elle dure.
+        $month = fn (int $ahead) => ((int) today()->month + $ahead - 1) % 12 + 1;
+        for ($ahead = 0; $ahead <= 5 && ! in_array($month($ahead), $months, true); $ahead++);
+        if ($ahead > 5) {
+            return;
+        }
+        $period = [];
+        for ($i = $ahead; count($period) < 12 && in_array($month($i), $months, true); $i++) {
+            $period[] = $month($i);
+        }
+        $names = AdvisorProfile::monthList($period);
+        $reserve = $f['spend'] * count($period);
+        $lead = ($guessed ? 'D\'après vos encaissements, vos mois les plus creux sont '.$names.' : ils commencent' : 'Vos mois creux ('.$names.') commencent').' dans '.$ahead.' mois';
+        $why = 'Un artisan gagne souvent plus en quelques mois que le reste de l\'année : ce qui est mis de côté avant les mois creux évite le découvert pendant.';
+        if ($ahead === 0) {
+            $this->add($advice, 'low_months', $f['liquid'] >= $reserve ? 'info' : 'warning', 'Vous êtes dans vos mois creux',
+                ($guessed ? 'D\'après vos encaissements, '.$names.' sont vos mois les plus creux.' : 'C\'est la période creuse ('.$names.').').' Puisez dans l\'épargne de précaution plutôt que dans le découvert, et reconstituez-la dès que les chantiers reprennent.',
+                $why, 'Gardez les dépenses non urgentes pour la reprise.', null, route('calendar'), 'Calendrier');
+        } elseif ($f['liquid'] >= $reserve) {
+            $this->add($advice, 'low_months', 'success', 'Vos mois creux sont couverts',
+                $lead.' : votre épargne ('.$this->m($f['liquid']).') couvre déjà '.count($period).' mois de dépenses perso.', $why, null, null, null, null);
+        } else {
+            $monthly = self::roundUp(($reserve - $f['liquid']) / $ahead);
+            $this->add($advice, 'low_months', 'warning', 'Mois creux dans '.$ahead.' mois : prévoyez '.$this->m($reserve),
+                $lead.'. Pour les passer sans stress, gardez '.$this->m($reserve).' de côté ('.count($period).' mois de dépenses perso) : il manque '.$this->m($reserve - $f['liquid']).'.',
+                $why, 'Mettez '.$this->m($monthly).' de côté chaque mois d\'ici là, pris sur les bons mois de chantier.', null, route('goals.index'), 'Objectifs');
+        }
+    }
+
+    /** Auto-entrepreneur : seuils de TVA et du régime, compte bancaire dédié (seuils 2026). */
+    private function microEntrepreneur(Collection $advice): void
+    {
+        if (! $this->profile->micro()) {
+            return;
+        }
+        $mixed = $this->profile->get('activity') === 'mixed';
+        [$vat, $vatMax, $ceiling] = $mixed ? [self::VAT_MIXED, self::VAT_MIXED_MAX, self::MICRO_MIXED] : [self::VAT_SERVICES, self::VAT_SERVICES_MAX, self::MICRO_SERVICES];
+        $year = today()->year;
+        $ytd = $this->stats->totals('pro', today()->startOfYear(), today())['income'];
+        $last = $this->stats->totals('pro', today()->subYearNoOverflow()->startOfYear(), today()->subYearNoOverflow()->endOfYear())['income'];
+        // Projection sur l'année (pas avant février : trop tôt pour dire).
+        $projected = today()->month >= 2 ? (int) round($ytd / (today()->dayOfYear / (today()->isLeapYear() ? 366 : 365))) : $ytd;
+        $labour = $mixed ? ' La main-d\'œuvre seule doit aussi rester sous '.$this->m(self::VAT_SERVICES).'.' : '';
+        $why = 'Seuils 2026 de la micro-entreprise (service-public.fr), calculés sur ce qui est encaissé dans l\'année civile. L\'app compte les encaissements pro notés : vérifiez avec vos déclarations.';
+        $url = route('transactions.index', ['type' => 'income', 'periode' => 'annee']);
+
+        if ($this->profile->get('vat') !== 'vat') {
+            if ($last > $vat) {
+                $this->add($advice, 'vat', 'warning', 'TVA : la franchise ne s\'applique plus en '.$year,
+                    'D\'après l\'app, vous avez encaissé '.$this->m($last).' côté pro en '.($year - 1).', au-dessus du seuil de '.$this->m($vat).' : la TVA est due cette année.'.$labour,
+                    $why, 'Vérifiez avec votre centre des impôts ou un comptable, et ajoutez la TVA à vos devis.', null, $url, 'Encaissements');
+            } elseif ($ytd > $vatMax) {
+                $this->add($advice, 'vat', 'danger', 'Seuil de TVA dépassé : TVA due dès maintenant',
+                    'Vos encaissements pro de '.$year.' atteignent '.$this->m($ytd).', au-dessus de '.$this->m($vatMax).' : la TVA s\'applique dès le dépassement.'.$labour,
+                    $why, 'Contactez votre centre des impôts (ou un comptable) et passez vos devis en TTC.', null, $url, 'Encaissements');
+            } elseif ($ytd > $vat) {
+                $this->add($advice, 'vat', 'warning', 'TVA à facturer à partir du 1er janvier',
+                    'Vos encaissements pro de '.$year.' ('.$this->m($ytd).') dépassent '.$this->m($vat).' : vous gardez la franchise jusqu\'au 31 décembre, mais la TVA sera due l\'an prochain (et tout de suite au-delà de '.$this->m($vatMax).').'.$labour,
+                    $why, 'Préparez des prix TTC pour vos devis de l\'an prochain.', null, $url, 'Encaissements');
+            } elseif ($projected > $vat || $ytd > $vat * 0.8) {
+                $this->add($advice, 'vat', 'info', 'Vous approchez du seuil de TVA',
+                    $this->m($ytd).' encaissés depuis janvier'.($projected > $ytd ? ' ; à ce rythme, environ '.$this->m($projected).' sur l\'année' : '').'. Au-delà de '.$this->m($vat).', la TVA s\'applique (dès le dépassement au-delà de '.$this->m($vatMax).').'.$labour,
+                    $why, 'Anticipez : vos prix devront peut-être inclure la TVA.', null, $url, 'Encaissements');
+            }
+        }
+
+        if ($ytd > $ceiling) {
+            $this->add($advice, 'micro_ceiling', 'warning', 'Plafond de la micro-entreprise dépassé',
+                'Vos encaissements pro de '.$year.' ('.$this->m($ytd).') dépassent le plafond de '.$this->m($ceiling).'. Deux années de suite au-dessus, et vous sortez du régime au 1er janvier suivant.',
+                $why, 'Parlez-en à un comptable : passer au réel ou en société peut être plus intéressant.', null, $url, 'Encaissements');
+        } elseif ($ytd > $ceiling * 0.8 || ($projected > $ceiling && today()->month >= 4)) {
+            $this->add($advice, 'micro_ceiling', 'info', 'Vous approchez du plafond de la micro-entreprise',
+                $this->m($ytd).' encaissés depuis janvier pour un plafond de '.$this->m($ceiling).'.',
+                $why, 'Faites le point avec un comptable avant la fin de l\'année.', null, $url, 'Encaissements');
+        }
+
+        // Compte bancaire dédié : obligatoire après 2 années civiles à plus de 10 000 €.
+        $hasPro = MoneyAccount::query()->active()->where('scope', 'pro')->exists();
+        if ($last > self::DEDICATED_ACCOUNT && $ytd > self::DEDICATED_ACCOUNT && ($this->profile->get('pay') === 'same' || ! $hasPro)) {
+            $this->add($advice, 'dedicated_account', 'warning', 'Compte bancaire dédié obligatoire',
+                'Plus de '.$this->m(self::DEDICATED_ACCOUNT).' encaissés en '.($year - 1).' et en '.$year.' : en micro-entreprise, un compte réservé à l\'activité devient obligatoire (un second compte perso suffit).',
+                'C\'est la loi (au-delà de 10 000 € de chiffre d\'affaires deux années civiles de suite), et c\'est surtout plus clair pour suivre ce que rapporte l\'activité.',
+                'Ouvrez un compte pour l\'activité et ajoutez-le dans Comptes.', null, route('accounts.index'), 'Comptes');
+        }
+    }
+
+    /** Prévoyance et retraite : ce qu'un conseiller vérifie toujours chez un indépendant. */
+    private function protection(array $f, Collection $advice): void
+    {
+        if (! $this->profile->independent()) {
+            return;
+        }
+        $answer = $this->profile->get('protection');
+        if (in_array($answer, ['no', 'unknown'], true)) {
+            $family = (int) $this->profile->get('children', 0) > 0 || $this->profile->get('household') === 'couple1';
+            $this->add($advice, 'protection', 'warning', 'Protégez vos revenus en cas d\'arrêt',
+                'Dans le bâtiment, un accident arrive vite. En indépendant, les indemnités en cas d\'arrêt sont faibles'
+                    .($f['spend'] > 0 ? ' : 3 mois sans travailler, c\'est '.$this->m($f['spend'] * 3).' de dépenses perso à couvrir quand même.' : '.')
+                    .($family ? ' Votre foyer compte sur vos rentrées.' : ''),
+                'Une prévoyance (arrêt de travail, invalidité) verse un revenu quand vous ne pouvez plus travailler ; elle coûte bien moins qu\'un mois sans chantier.',
+                'Demandez des devis de prévoyance à 2 ou 3 assureurs (ou à votre banque).', null, null, null);
+        } elseif ($answer === 'yes') {
+            $this->add($advice, 'protection', 'success', 'Vos revenus sont protégés en cas d\'arrêt',
+                'Vous avez une prévoyance : un accident ne mettrait pas votre budget à terre.', 'Pensez à vérifier une fois par an que le montant couvert suit vos dépenses.', null, null, null, null);
+        }
+        if ($this->profile->get('retirement') === 'none') {
+            $safetyDone = $f['spend'] > 0 && $f['liquid'] >= $f['spend'] * $this->profile->safetyMonths();
+            $this->add($advice, 'retirement', 'info', 'Votre retraite se prépare maintenant',
+                ($this->profile->micro()
+                    ? 'En micro-entreprise, vos droits à la retraite dépendent du chiffre d\'affaires déclaré : les années modestes en valident peu, et la pension sera faible.'
+                    : 'La retraite d\'un indépendant est souvent modeste.')
+                    .' Vous m\'avez dit n\'avoir rien prévu'.($safetyDone ? '.' : ' : commencez une fois l\'épargne de précaution faite.'),
+                'Commencer tôt, même avec de petits versements réguliers, change beaucoup sur 20 ans.',
+                'Renseignez-vous sur '.$this->placement().' ou un PER auprès d\'un conseiller agréé.', null, null, null);
+        }
+    }
+
+    /** Les projets dits dans le questionnaire. */
+    private function projects(array $f, Collection $advice): void
+    {
+        $projects = (array) $this->profile->get('projects', []);
+        if ($projects === []) {
+            return;
+        }
+        if (in_array('home', $projects, true) && $this->profile->get('housing') !== 'owner' && $f['inflow'] > 0) {
+            $capacity = (int) round($f['inflow'] * self::DEBT_MAX / 100) - $f['credit_monthly'];
+            $this->add($advice, 'project_home', 'info', 'Projet logement : ce que regardera la banque',
+                ($capacity > 0
+                    ? 'Avec vos rentrées actuelles, les banques accepteraient une mensualité d\'environ '.$this->m($capacity).' (35 % de ce qui arrive, moins vos crédits).'
+                    : 'Vos crédits actuels prennent déjà toute la marge (35 % de ce qui arrive) : il faudra en finir un avant.')
+                    .($this->profile->independent() ? ' En indépendant, elles demandent en général 2 à 3 ans d\'activité et regardent vos déclarations de chiffre d\'affaires.' : '')
+                    .' Prévoyez un apport, au moins pour les frais de notaire (7 à 8 % du prix dans l\'ancien).',
+                'Des comptes réguliers (un fixe versé chaque mois, pas de découvert, une épargne qui monte) rassurent la banque autant que le montant gagné.',
+                'Créez un objectif « Apport » et visez des relevés sans découvert.', null, route('goals.index'), 'Objectifs');
+        }
+        if (in_array('debts', $projects, true) && $f['credits']->isNotEmpty() && ! $advice->contains('key', 'expensive_credit')) {
+            $first = $f['credits']->sortByDesc('rate')->first();
+            $this->add($advice, 'project_debts', 'info', 'Rembourser vos dettes : commencez par « '.e($first->name).' »',
+                'C\'est votre crédit le plus cher ('.number_format($first->rate / 100, 2, ',', ' ').' %). Payez les autres normalement et mettez tout ce que vous pouvez en plus sur celui-ci.',
+                'Rembourser d\'abord le taux le plus élevé est la méthode qui coûte le moins d\'intérêts.', 'Demandez à la banque les conditions d\'un remboursement anticipé.', null, route('credits.show', $first), 'Voir le crédit');
+        }
+        if (in_array('business', $projects, true) && $f['pro_expense'] > 0) {
+            $this->add($advice, 'project_business', 'info', 'Développer l\'activité : gardez une avance',
+                'Avant d\'acheter du matériel ou d\'embaucher, gardez au moins '.self::PRO_CUSHION_MONTHS.' mois de dépenses pro en trésorerie ('.$this->m($f['pro_expense'] * self::PRO_CUSHION_MONTHS).') ; aujourd\'hui : '.$this->m($f['pro_cash']).'.',
+                'Une embauche ou un gros matériel ajoute des charges tous les mois, même les mois creux.',
+                'Pour un gros achat, comparez crédit pro et location (leasing) pour garder la trésorerie.', null, null, null);
+        }
+        // Projets sans objectif dans l'app : leur en donner un.
+        $labels = ['vehicle' => 'changer de camion ou de voiture', 'works' => 'des travaux chez vous', 'travel' => 'voyages et loisirs', 'children' => 'les études des enfants', 'home' => 'acheter un logement'];
+        $named = array_values(array_intersect_key($labels, array_flip($projects)));
+        if ($named !== [] && ! MoneyGoal::query()->whereNull('archived_at')->where('kind', 'epargne')->exists()) {
+            $this->add($advice, 'project_goals', 'info', 'Vos projets : donnez-leur un objectif',
+                'Vous m\'avez parlé de : '.e(implode(', ', $named)).'. Créez un objectif pour chacun, avec un montant et une date : l\'app calcule ce qu\'il faut mettre de côté chaque mois et suit le rythme.',
+                'Un projet avec un montant, une date et un versement automatique se réalise ; sans, il reste un souhait.', 'Créez vos objectifs.', null, route('goals.index'), 'Objectifs');
         }
     }
 
@@ -745,6 +996,9 @@ class MoneyAdvisorService
      */
     private function add(Collection $advice, string $key, string $level, string $title, string $text, string $why, ?string $action, ?int $gain, ?string $url, ?string $link): void
     {
+        // « 20 % », « 18 % » : le signe ne part jamais seul à la ligne.
+        [$title, $text, $why] = array_map(fn ($s) => str_replace(' %', "\u{202F}%", $s), [$title, $text, $why]);
+        $action = $action === null ? null : str_replace(' %', "\u{202F}%", $action);
         $advice->push(compact('key', 'level', 'title', 'text', 'why', 'action', 'gain', 'url', 'link'));
     }
 }

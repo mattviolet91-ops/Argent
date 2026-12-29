@@ -8,6 +8,7 @@ use App\Models\MoneyCredit;
 use App\Models\MoneyRecurring;
 use App\Models\MoneyTransaction;
 use App\Models\User;
+use App\Services\AdvisorProfile;
 use App\Services\MoneyAdvisorService;
 use App\Services\PushService;
 use App\Services\Settings;
@@ -111,14 +112,14 @@ class AdvisorTest extends TestCase
         $this->assertStringContainsString('2 ans et 5 mois', $advice['safety']['action']);
         $this->assertStringContainsString("290\u{00A0}€", html_entity_decode(strip_tags($advice['safety']['action'])));
         // Taux d'épargne 14,5 % : bien (point fort), mais rien d'automatique.
-        $this->assertSame('Vous mettez 15 % de côté', $report['strengths']->firstWhere('key', 'saving')['title']);
+        $this->assertSame("Vous mettez 15\u{202F}% de côté", $report['strengths']->firstWhere('key', 'saving')['title']);
         $this->assertArrayNotHasKey('autosave', $advice->all()); // déjà dit par l'épargne de précaution
         // Endettement 18 % : raisonnable ; le crédit auto à 5,9 % est cher, à rembourser une fois l'épargne faite.
         $this->assertNotNull($report['strengths']->firstWhere('key', 'debt'));
         $this->assertSame('info', $advice['expensive_credit']['level']);
         $this->assertStringContainsString('Prêt auto &lt;b&gt;', $advice['expensive_credit']['title']);
         // Envies : 610 € sur 2 000 € = 31 % > 30 %.
-        $this->assertSame('Les envies prennent 31 % du budget', $advice['wants']['title']);
+        $this->assertSame("Les envies prennent 31\u{202F}% du budget", $advice['wants']['title']);
         // Rentrées pro de 800 € à 7 000 € : se verser un fixe.
         $this->assertStringContainsString('versez-vous un fixe', $advice['smoothing']['title']);
         $this->assertStringContainsString("1\u{202F}900\u{00A0}€", html_entity_decode(strip_tags($advice['smoothing']['text'])));
@@ -145,7 +146,86 @@ class AdvisorTest extends TestCase
         foreach ([...$report['advice'], ...$report['strengths']] as $item) {
             $this->assertDoesNotMatchRegularExpression('/urssaf|imp[ôo]t/i', $item['title'].$item['text'].$item['why'].$item['action'], $item['key']);
         }
-        $this->get(route('dashboard'))->assertOk()->assertSee('Votre conseiller')->assertSee('À faire');
+        // Questionnaire pas encore rempli : le conseiller le propose.
+        $this->get(route('advisor'))->assertSee('Faisons connaissance');
+        $this->get(route('dashboard'))->assertOk()->assertSee('Votre conseiller')->assertSee('quelques questions');
+    }
+
+    /** @param array<string, mixed> $answers */
+    private function answer(array $answers)
+    {
+        return $this->post(route('advisor.profile.store'), ['profile' => $answers]);
+    }
+
+    public function test_the_advisor_asks_questions_and_adapts_to_an_auto_entrepreneur(): void
+    {
+        $this->artisanScenario();
+        $this->line($this->pro, '2026-11-05', 1200000, 'VIR CLIENT DUPONT', 'Chantiers (paiements des devis)');
+        $this->get(route('advisor.profile'))->assertOk()->assertSee('Faisons connaissance')->assertSee('Vos mois creux')->assertSee('Auto-entrepreneur (micro-entreprise)');
+        $this->answer(['status' => 'pilote'])->assertSessionHasErrors('profile.status');
+
+        $this->answer([
+            'status' => 'micro', 'activity' => 'services', 'vat' => 'franchise', 'income' => 'seasonal', 'low_months' => ['1', '2'],
+            'pay' => 'when', 'household' => 'couple1', 'children' => '1', 'housing' => 'tenant', 'outside' => '3 000',
+            'protection' => 'no', 'retirement' => 'none', 'projects' => ['home', 'vehicle'], 'risk' => 'prudent',
+        ])->assertRedirect(route('advisor'))->assertSessionHas('status');
+
+        $report = app(MoneyAdvisorService::class)->report();
+        $advice = $report['advice']->keyBy('key');
+        $all = $report['advice']->merge($report['strengths'])->keyBy('key');
+        $plain = fn (string $html) => html_entity_decode(strip_tags($html));
+
+        // Indépendant, un enfant, un seul revenu : 7 mois d'épargne visés ; les 3 000 € d'ailleurs comptent.
+        $this->assertSame('Épargne de précaution : 2,9 mois sur 7', $advice['safety']['title']);
+        $this->assertStringContainsString("dont 3\u{202F}000\u{00A0}€ hors de l'app", $plain($advice['safety']['text']));
+        $this->assertStringContainsString('un de plus pour les enfants', $advice['safety']['text']);
+        // Se verse de l'argent « quand il y en a » : le fixe devient une chose à faire.
+        $this->assertSame('warning', $advice['smoothing']['level']);
+        $this->assertStringContainsString('quand il y en a', $plain($advice['smoothing']['text']));
+        // Mois creux (janvier, février) dans 2 mois : 3 420 € à avoir, l'épargne (5 000 €) les couvre.
+        $this->assertSame('Vos mois creux sont couverts', $all['low_months']['title']);
+        $this->assertStringContainsString('janvier et février', $all['low_months']['text']);
+        // 31 800 € encaissés cette année : le seuil de franchise de TVA (37 500 €) approche.
+        $this->assertSame('Vous approchez du seuil de TVA', $advice['vat']['title']);
+        $this->assertStringContainsString("37\u{202F}500\u{00A0}€", $plain($advice['vat']['text']));
+        // Pas de prévoyance, pas de retraite, un projet de logement.
+        $this->assertSame('warning', $advice['protection']['level']);
+        $this->assertStringContainsString('Votre foyer compte sur vos rentrées', $advice['protection']['text']);
+        $this->assertStringContainsString('En micro-entreprise, vos droits à la retraite', $advice['retirement']['text']);
+        $this->assertStringContainsString('fonds en euros', $advice['retirement']['action']); // prudent
+        $this->assertStringContainsString("environ 349\u{00A0}€", $plain($advice['project_home']['text'])); // 35 % de 2 000 € − 351,50 €
+        $this->assertStringContainsString('2 à 3 ans d\'activité', $advice['project_home']['text']);
+        $this->assertStringContainsString('changer de camion ou de voiture, acheter un logement', $advice['project_goals']['text']);
+
+        // Sans l'épargne d'ailleurs, les mois creux ne sont plus couverts : 710 € par mois d'ici là.
+        app(AdvisorProfile::class)->save(['outside' => 0] + app(AdvisorProfile::class)->answers());
+        $low = app(MoneyAdvisorService::class)->report()['advice']->firstWhere('key', 'low_months');
+        $this->assertSame("Mois creux dans 2 mois : prévoyez 3\u{202F}420\u{00A0}€", $plain($low['title']));
+        $this->assertStringContainsString("710\u{00A0}€", $plain($low['action']));
+
+        $this->get(route('advisor'))->assertOk()->assertDontSee('Faisons connaissance')
+            ->assertSee('Ce que je sais de vous')->assertSee('Auto-entrepreneur (micro-entreprise)')->assertSee('Mois creux : janvier et février');
+        $this->get(route('advisor.profile'))->assertOk()->assertSee('value="micro" checked', false);
+        $this->get(route('dashboard'))->assertSee('À faire');
+    }
+
+    public function test_micro_entrepreneur_thresholds_and_dedicated_account(): void
+    {
+        foreach (['2025-03-10' => 2000000, '2025-09-10' => 2000000, '2026-02-10' => 2400000, '2026-06-10' => 1000000] as $on => $amount) {
+            $this->line($this->perso, $on, $amount, 'VIR CLIENT', 'Chantiers (paiements des devis)');
+        }
+        MoneyTransaction::query()->update(['scope' => 'pro']);
+        $this->line($this->perso, '2026-10-05', -150000, 'COURSES', 'Courses');
+        $this->answer(['status' => 'micro', 'activity' => 'services', 'vat' => 'unknown', 'pay' => 'same']);
+
+        $advice = app(MoneyAdvisorService::class)->report()['advice']->keyBy('key');
+        // 40 000 € encaissés en 2025 : plus de franchise de TVA en 2026.
+        $this->assertSame('TVA : la franchise ne s\'applique plus en 2026', $advice['vat']['title']);
+        // Plus de 10 000 € deux années de suite, perso et pro mélangés : compte dédié obligatoire.
+        $this->assertSame('Compte bancaire dédié obligatoire', $advice['dedicated_account']['title']);
+        $this->assertArrayNotHasKey('separate', $advice->all());
+        // 34 000 € cette année : sous 80 % du plafond de 83 600 €, rien à signaler.
+        $this->assertArrayNotHasKey('micro_ceiling', $advice->all());
     }
 
     public function test_a_healthy_situation_has_strengths_and_nothing_urgent(): void

@@ -49,6 +49,10 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   3 priorités et conseils chiffrés comme chez un conseiller (6 mois d'épargne pour un
   artisan, se verser un fixe quand les rentrées varient, 50/30/20, crédit le plus cher,
   factures en retard, abonnements, argent qui dort…). Calculé dans l'app, rien ne sort.
+  Questionnaire « Faisons connaissance » (statut, rentrées, mois creux, foyer, logement,
+  épargne ailleurs, prévoyance, retraite, projets, rapport au risque) : objectif d'épargne
+  selon le profil, mois creux préparés à l'avance, seuils 2026 de la micro-entreprise
+  (TVA, plafond, compte dédié), prévoyance, retraite, projets (capacité d'emprunt…).
 - « Puis-je me le permettre ? » : solde le plus bas à venir avec un achat (en une
   ou plusieurs fois), budget, épargne habituelle.
 - Crédits : capital restant, date de fin, intérêts restants, tableau d'amortissement,

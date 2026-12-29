@@ -16,10 +16,21 @@
 
     <div class="page-head">
         <div>
-            <h1>Votre conseiller</h1>
+            <h1>{{ auth()->user()?->name ? 'Bonjour '.\Illuminate\Support\Str::before(auth()->user()->name, ' ').',' : 'Votre conseiller' }}</h1>
             <p>Un bilan de votre situation et des conseils chiffrés, comme chez un conseiller financier, calculés avec vos chiffres ({{ $report['months'] > 1 ? 'moyenne de '.$period : 'derniers mouvements' }}). Mis à jour à chaque visite.</p>
         </div>
     </div>
+
+    @if (! $report['profile']['answered'])
+        <div class="card advisor-meet">
+            <x-icon name="bulb" />
+            <div>
+                <h2>Faisons connaissance</h2>
+                <p class="small">Comme un conseiller lors du premier rendez-vous, j'ai quelques questions : votre statut, vos rentrées qui montent et descendent, vos mois creux, votre famille, vos projets, votre protection en cas d'arrêt… Les conseils seront faits pour votre situation.</p>
+                <a class="btn" href="{{ route('advisor.profile') }}">Répondre aux questions</a>
+            </div>
+        </div>
+    @endif
 
     @if (! $report['enough'])
         <div class="card empty">
@@ -128,6 +139,15 @@
                 </li>
             @endforeach
         </ul>
+    @endif
+
+    @if ($report['profile']['answered'])
+        <div class="card advisor-profile-card">
+            <div class="card-head"><h2>Ce que je sais de vous</h2><a class="small" href="{{ route('advisor.profile') }}">Modifier</a></div>
+            <div class="chips">
+                @foreach ($report['profile']['summary'] as $line)<span class="chip">{{ $line }}</span>@endforeach
+            </div>
+        </div>
     @endif
 
     <p class="money-note">Ces conseils sont calculés par l'app avec vos chiffres, selon les règles qu'utilisent les conseillers (épargne de précaution, taux d'épargne, endettement…). Ils ne remplacent pas un conseiller agréé pour choisir un placement. Une question précise sur un achat ? <a href="{{ route('afford') }}">Puis-je me le permettre ?</a></p>

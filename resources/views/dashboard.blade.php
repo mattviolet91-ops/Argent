@@ -48,7 +48,7 @@
             <span class="score-ring score-{{ $gradeClass }}" style="--p: {{ $advisor['score'] }}" aria-hidden="true"><span><strong>{{ $advisor['score'] }}</strong><small>/100</small></span></span>
             <span>
                 <strong>Votre conseiller · {{ $gradeLabel }}</strong>
-                <p class="small muted">{!! $next ? 'À faire : '.$next['title'] : 'Rien d\'urgent. Voir le bilan complet.' !!}</p>
+                <p class="small muted">{!! ! $advisor['profile']['answered'] ? 'J\'ai quelques questions pour des conseils sur mesure.' : ($next ? 'À faire : '.$next['title'] : 'Rien d\'urgent. Voir le bilan complet.') !!}</p>
             </span>
         </a>
     @endif

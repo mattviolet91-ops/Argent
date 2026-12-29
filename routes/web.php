@@ -103,6 +103,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/notes-de-frais/{transaction}/a-rembourser', [Controllers\ClaimController::class, 'reopen'])->whereNumber('transaction')->name('claims.reopen');
 
         Route::get('/conseiller', Controllers\AdvisorController::class)->name('advisor');
+        Route::get('/conseiller/questions', [Controllers\AdvisorController::class, 'profile'])->name('advisor.profile');
+        Route::post('/conseiller/questions', [Controllers\AdvisorController::class, 'saveProfile'])->name('advisor.profile.store');
         Route::get('/puis-je', Controllers\AffordController::class)->name('afford');
         Route::get('/patrimoine', Controllers\WealthController::class)->name('wealth');
 
