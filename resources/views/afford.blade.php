@@ -10,14 +10,13 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Puis-je me le permettre ?</h1>
             <p>Indiquez un achat : l'app regarde ce qui est prévu sur le compte (dépenses fixes, prélèvements, dépôts…) et vous dit s'il passe. Rien n'est enregistré.</p>
         </div>
     </div>
+    @include('_nav')
 
     <form method="GET" action="{{ route('afford') }}" class="card">
         <div class="field">
@@ -80,48 +79,52 @@
             </span>
         </div>
 
-        <div class="card">
-            <div class="card-head"><h2>Solde à venir de « {{ $account->name }} »</h2></div>
-            <p class="chart-legend"><span><span class="key"></span>Avec l'achat</span><span><span class="key is-muted"></span>Sans l'achat</span></p>
-            @include('_line', [
-                'title' => 'Solde à venir avec et sans l\'achat',
-                'labels' => $labels,
-                'ticks' => $ticks,
-                'series' => [
-                    ['label' => 'Sans l\'achat', 'class' => 'line-muted', 'values' => array_column($without['days'], 'balance')],
-                    ['label' => 'Avec l\'achat', 'class' => 'line-accent', 'values' => array_column($with['days'], 'balance')],
-                ],
-            ])
-            <ul class="stat-list" style="margin-top:.75rem">
-                <li><span>Solde aujourd'hui</span><strong><x-money-amount :value="$result['start']" /></strong></li>
-                <li><span>Au plus bas, sans l'achat</span><strong><x-money-amount :value="$without['min']" /> <span class="small muted">le {{ $without['min_on']->format('d/m') }}</span></strong></li>
-                <li><span>Au plus bas, avec l'achat</span><strong class="{{ $with['min'] < 0 ? 'm-neg' : '' }}"><x-money-amount :value="$with['min']" /> <span class="small muted">le {{ $with['min_on']->format('d/m') }}</span></strong></li>
-                @if ($times > 1)
-                    <li><span>Paiements</span><span class="small" style="text-align:right">{{ $result['payments']->map(fn ($p) => $p['date']->format('d/m').' : '.Money::plain(-$p['amount']))->implode(' · ') }}</span></li>
-                @endif
-                @if ($result['this_month'])
-                    <li><span>Solde fin {{ today()->locale('fr')->isoFormat('MMMM') }} (tous comptes)</span><strong><x-money-amount :value="$result['forecast_without'] - $result['this_month']" /> <span class="small muted">au lieu de <x-money-amount :value="$result['forecast_without']" /></span></strong></li>
-                @endif
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Solde à venir de « {{ $account->name }} »</h2></div>
+            <div class="card">
+                <p class="chart-legend"><span><span class="key"></span>Avec l'achat</span><span><span class="key is-muted"></span>Sans l'achat</span></p>
+                @include('_line', [
+                    'title' => 'Solde à venir avec et sans l\'achat',
+                    'labels' => $labels,
+                    'ticks' => $ticks,
+                    'series' => [
+                        ['label' => 'Sans l\'achat', 'class' => 'line-muted', 'values' => array_column($without['days'], 'balance')],
+                        ['label' => 'Avec l\'achat', 'class' => 'line-accent', 'values' => array_column($with['days'], 'balance')],
+                    ],
+                ])
+                <ul class="stat-list" style="margin-top:.75rem">
+                    <li><span>Solde aujourd'hui</span><strong><x-money-amount :value="$result['start']" /></strong></li>
+                    <li><span>Au plus bas, sans l'achat</span><strong><x-money-amount :value="$without['min']" /> <span class="small muted">le {{ $without['min_on']->format('d/m') }}</span></strong></li>
+                    <li><span>Au plus bas, avec l'achat</span><strong class="{{ $with['min'] < 0 ? 'm-neg' : '' }}"><x-money-amount :value="$with['min']" /> <span class="small muted">le {{ $with['min_on']->format('d/m') }}</span></strong></li>
+                    @if ($times > 1)
+                        <li><span>Paiements</span><span class="small" style="text-align:right">{{ $result['payments']->map(fn ($p) => $p['date']->format('d/m').' : '.Money::plain(-$p['amount']))->implode(' · ') }}</span></li>
+                    @endif
+                    @if ($result['this_month'])
+                        <li><span>Solde fin {{ today()->locale('fr')->isoFormat('MMMM') }} (tous comptes)</span><strong><x-money-amount :value="$result['forecast_without'] - $result['this_month']" /> <span class="small muted">au lieu de <x-money-amount :value="$result['forecast_without']" /></span></strong></li>
+                    @endif
+                </ul>
+            </div>
+        </section>
 
-        <div class="card">
-            <h2>À savoir</h2>
-            <ul class="afford-notes">
-                @if ($result['budget'])
-                    @php $b = $result['budget']; @endphp
-                    <li class="{{ $b['after'] > $b['budget'] ? 'is-bad' : 'is-good' }}">Budget « {{ $b['name'] }} » : <span class="m-amt">{{ Money::format($b['spent']) }}</span> dépensés ce mois-là, <span class="m-amt">{{ Money::format($b['after']) }}</span> avec l'achat sur <span class="m-amt">{{ Money::format($b['budget']) }}</span>{{ $b['after'] > $b['budget'] ? ' : budget dépassé.' : '.' }}</li>
-                @endif
-                @if ($result['months_of_savings'] !== null)
-                    <li>En moyenne, il vous reste <span class="m-amt">{{ Money::format($result['saved']) }}</span> par mois (3 derniers mois) : cet achat en représente <strong>{{ str_replace('.', ',', (string) $result['months_of_savings']) }} mois</strong>.</li>
-                @elseif ($result['saved'] <= 0)
-                    <li class="is-bad">Ces 3 derniers mois, vous avez dépensé plus que ce qui est entré : prudence avec les achats non nécessaires.</li>
-                @endif
-                @if ($times > 1)
-                    <li>En {{ $times }} fois, vérifiez les frais : un paiement fractionné est souvent un crédit (avec intérêts).</li>
-                @endif
-                <li class="muted">Calcul fait avec ce qui est noté dans l'app : dépenses fixes, mouvements prévus. Une dépense non notée n'y est pas.</li>
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>À savoir</h2></div>
+            <div class="card">
+                <ul class="afford-notes">
+                    @if ($result['budget'])
+                        @php $b = $result['budget']; @endphp
+                        <li class="{{ $b['after'] > $b['budget'] ? 'is-bad' : 'is-good' }}">Budget « {{ $b['name'] }} » : <span class="m-amt">{{ Money::format($b['spent']) }}</span> dépensés ce mois-là, <span class="m-amt">{{ Money::format($b['after']) }}</span> avec l'achat sur <span class="m-amt">{{ Money::format($b['budget']) }}</span>{{ $b['after'] > $b['budget'] ? ' : budget dépassé.' : '.' }}</li>
+                    @endif
+                    @if ($result['months_of_savings'] !== null)
+                        <li>En moyenne, il vous reste <span class="m-amt">{{ Money::format($result['saved']) }}</span> par mois (3 derniers mois) : cet achat en représente <strong>{{ str_replace('.', ',', (string) $result['months_of_savings']) }} mois</strong>.</li>
+                    @elseif ($result['saved'] <= 0)
+                        <li class="is-bad">Ces 3 derniers mois, vous avez dépensé plus que ce qui est entré : prudence avec les achats non nécessaires.</li>
+                    @endif
+                    @if ($times > 1)
+                        <li>En {{ $times }} fois, vérifiez les frais : un paiement fractionné est souvent un crédit (avec intérêts).</li>
+                    @endif
+                    <li class="muted">Calcul fait avec ce qui est noté dans l'app : dépenses fixes, mouvements prévus. Une dépense non notée n'y est pas.</li>
+                </ul>
+            </div>
+        </section>
     @endif
 @endsection

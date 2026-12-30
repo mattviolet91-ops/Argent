@@ -3,20 +3,12 @@
 {{-- Page de l'app sans réseau, gardée par le téléphone. Aucune donnée ici : tout vient du résumé chiffré du téléphone, ouvert avec le code. --}}
 @section('body')
 <div class="app" data-offline-shell>
-    <header class="topbar">
-        <span class="brand">
-            <img class="brand-img-icon" src="{{ asset('icons/icon-192.png') }}" alt="">
-            <span class="brand-name">Argent</span>
-        </span>
-        <span class="badge badge-warning offline-badge">Hors ligne</span>
-        <span class="spacer"></span>
-        <button class="icon-btn" type="button" data-theme-toggle title="Mode clair / sombre">
-            <x-icon name="moon" class="icon theme-moon" /><x-icon name="sun" class="icon theme-sun" /><span class="visually-hidden">Mode clair / sombre</span>
-        </button>
-        <button class="icon-btn" type="button" data-offline-lock title="Verrouiller"><x-icon name="lock" /><span class="visually-hidden">Verrouiller</span></button>
-    </header>
-
-    <main class="main offline-main">
+    <main class="main">
+        <header class="page-bar" data-page-bar>
+            <span class="badge badge-warning">Hors ligne</span>
+            <span class="page-bar-title"></span>
+            <button class="glass-btn" type="button" data-offline-lock title="Verrouiller"><x-icon name="lock" /><span class="visually-hidden">Verrouiller</span></button>
+        </header>
         <div class="container">
             <div class="alert alert-success offline-online" data-part="online" hidden>
                 <strong>Le réseau est revenu.</strong>
@@ -43,12 +35,12 @@
                 <input id="offline-pin" class="pin-input" type="password" inputmode="numeric" maxlength="8" autocomplete="off" required autofocus>
                 <p class="small m-neg" data-offline-message role="status"></p>
                 <button class="btn btn-block" type="submit"><x-icon name="lock" /> Ouvrir</button>
-                <button class="btn btn-secondary btn-block" type="button" data-offline-retry style="margin-top:.5rem"><x-icon name="repeat" /> Réessayer avec le réseau</button>
+                <button class="btn btn-secondary btn-block" type="button" data-offline-retry><x-icon name="repeat" /> Réessayer avec le réseau</button>
             </form>
 
-            <div data-part="main" hidden>
-                <div class="page-head"><div><h1>Hors ligne</h1></div></div>
-                <div data-render></div>
+            <div class="container" data-part="main" hidden>
+                <div class="page-head"><div><h1>Argent</h1></div></div>
+                <div class="container" data-render></div>
             </div>
         </div>
     </main>

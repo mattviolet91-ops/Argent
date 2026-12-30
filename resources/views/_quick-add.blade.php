@@ -4,16 +4,17 @@
     $hasErrors = $errors->hasAny(['type', 'amount', 'account_id', 'to_account_id', 'category_id', 'label', 'occurred_on', 'notes', 'tags', 'attachment']);
 @endphp
 <dialog class="sheet sheet-tall" id="money-add" aria-labelledby="money-add-title" @if ($hasErrors) data-open-on-load @endif>
-    <div class="card-head">
-        <h2 id="money-add-title">Ajouter un mouvement</h2>
-        <button class="icon-btn" type="button" data-close-sheet><x-icon name="x" /><span class="visually-hidden">Fermer</span></button>
+    <div class="sheet-head">
+        <button class="sheet-btn" type="button" data-close-sheet>Annuler</button>
+        <h2 id="money-add-title">Nouveau</h2>
+        @if ($accountOptions->isNotEmpty())<button class="sheet-btn is-main" type="submit" form="money-add-form">Enregistrer</button>@endif
     </div>
     @if ($accountOptions->isEmpty())
         <p class="muted">Ajoutez d'abord un compte.</p>
         <a class="btn" href="{{ route('accounts.index') }}">Ajouter un compte</a>
     @else
         <a class="statement-shortcut" href="{{ route('import.create', array_filter(['compte' => request()->integer('compte') ?: null])) }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>Toutes les opérations du mois d'un coup</small></span></a>
-        <form method="POST" action="{{ route('transactions.store') }}" enctype="multipart/form-data" data-money-switch="type">
+        <form method="POST" action="{{ route('transactions.store') }}" enctype="multipart/form-data" data-money-switch="type" id="money-add-form">
             @csrf
             <div class="type-switch" role="radiogroup" aria-label="Type de mouvement">
                 @foreach (['expense' => 'Dépense', 'income' => 'Revenu', 'transfer' => 'Virement'] as $key => $label)
@@ -25,7 +26,7 @@
                 <input id="add-amount" class="amount-input" type="text" name="amount" value="{{ old('amount') }}" inputmode="decimal" placeholder="0,00" autocomplete="off" required>
                 @error('amount')<span class="error">{{ $message }}</span>@enderror
             </div>
-            <div class="form-grid cols-2" style="margin-top:1rem">
+            <div class="form-grid cols-2">
                 <div class="field @error('account_id') has-error @enderror">
                     <label for="add-account"><span data-when="expense income">Compte</span><span data-when="transfer">Depuis le compte</span></label>
                     <select id="add-account" name="account_id">
@@ -79,7 +80,6 @@
                 </div>
                 <label class="check span-2" data-when="expense"><input type="checkbox" name="claim" value="1" @checked(old('claim'))> <span>Note de frais : dépense pro payée avec un compte perso, à me faire rembourser</span></label>
             </div>
-            <div class="form-actions"><button class="btn btn-block" type="submit"><x-icon name="check" /> Enregistrer</button></div>
         </form>
     @endif
 </dialog>

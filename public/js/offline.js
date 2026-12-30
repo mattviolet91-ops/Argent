@@ -378,7 +378,7 @@
     };
 
     var section = function (title, children) {
-      return el('div', { 'class': 'card' }, [el('h2', { text: title })].concat(children));
+      return el('section', { 'class': 'section' }, [el('div', { 'class': 'section-head' }, [el('h2', { text: title })]), el('div', { 'class': 'card' }, children)]);
     };
     var row = function (left, right, rightClass) {
       return el('li', {}, [left, el('strong', { 'class': 'm-amt ' + (rightClass || ''), text: right })]);
@@ -406,7 +406,8 @@
       }
 
       // Noter un mouvement sans réseau.
-      var form = el('form', { 'class': 'card', novalidate: 'novalidate' });
+      var form = el('form', { 'class': 'section', novalidate: 'novalidate' });
+      var box = el('div', { 'class': 'card' });
       var accountSelect = el('select', { id: 'off-account', name: 'account_id' }, (c ? c.accounts : []).map(function (a) { return el('option', { value: a.id, text: a.name }); }));
       var categorySelect = el('select', { id: 'off-category', name: 'category_id' }, [el('option', { value: '', text: '— Sans catégorie —' })]);
       var typeValue = 'expense';
@@ -429,16 +430,17 @@
       var notes = el('input', { id: 'off-notes', type: 'text', maxlength: '500', placeholder: 'facultatif' });
       var message = el('p', { 'class': 'small', role: 'status' });
       var field = function (id, text, input) { return el('div', { 'class': 'field' }, [el('label', { 'for': id, text: text }), input]); };
-      form.appendChild(el('h2', { text: 'Noter un mouvement' }));
-      form.appendChild(el('p', { 'class': 'small muted', text: 'Gardé chiffré sur le téléphone, puis ajouté tout seul à la prochaine ouverture de l\'app avec du réseau.' }));
-      form.appendChild(typeSwitch);
-      form.appendChild(field('off-amount', 'Montant (€)', amount));
-      form.appendChild(el('div', { 'class': 'form-grid cols-2', style: 'margin-top:1rem' }, [
+      form.appendChild(el('div', { 'class': 'section-head' }, [el('h2', { text: 'Noter un mouvement' })]));
+      form.appendChild(box);
+      box.appendChild(el('p', { 'class': 'small muted', text: 'Gardé chiffré sur le téléphone, puis ajouté tout seul à la prochaine ouverture de l\'app avec du réseau.' }));
+      box.appendChild(typeSwitch);
+      box.appendChild(field('off-amount', 'Montant (€)', amount));
+      box.appendChild(el('div', { 'class': 'form-grid cols-2' }, [
         field('off-account', 'Compte', accountSelect), field('off-category', 'Catégorie', categorySelect),
         field('off-label', 'Libellé', label), field('off-date', 'Date', date), field('off-notes', 'Note', notes)
       ]));
-      form.appendChild(message);
-      form.appendChild(el('div', { 'class': 'form-actions' }, [el('button', { 'class': 'btn btn-block', type: 'submit', text: 'Noter' })]));
+      box.appendChild(message);
+      box.appendChild(el('div', { 'class': 'form-actions' }, [el('button', { 'class': 'btn btn-block', type: 'submit', text: 'Noter' })]));
       form.addEventListener('submit', function (event) {
         event.preventDefault();
         var cents = parseAmount(amount.value);

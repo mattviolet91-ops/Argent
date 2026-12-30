@@ -4,7 +4,7 @@
 @endphp
 <li>
     <a class="list-item" href="{{ route('purchases.show', $purchase) }}">
-        <span class="tx-icon" style="background:{{ ['covered' => 'var(--success)', 'soon' => 'var(--warning)', 'ended' => '#94A3B8', 'none' => '#94A3B8'][$status] }}" aria-hidden="true"><x-icon name="{{ $status === 'none' ? 'receipt' : 'shield' }}" /></span>
+        <span class="tx-icon" style="--c:{{ ['covered' => 'var(--success)', 'soon' => 'var(--warning)', 'ended' => '#94A3B8', 'none' => '#94A3B8'][$status] }}" aria-hidden="true"><x-icon name="{{ $status === 'none' ? 'receipt' : 'shield' }}" /></span>
         <span class="list-main">
             <strong>{{ $purchase->name }}</strong>
             <span class="muted small purchase-meta">

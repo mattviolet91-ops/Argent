@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => 'Installer le widget'])
+@extends('layouts.app', ['title' => 'Installer le widget', 'back' => route('settings').'#widgets'])
 
 @section('content')
     <div class="page-head">

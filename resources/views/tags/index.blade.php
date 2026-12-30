@@ -1,14 +1,13 @@
 @extends('layouts.app', ['title' => 'Chantiers et projets'])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Chantiers et projets</h1>
             <p>Mettez une étiquette (« Dupont », « Salle de bain ») sur les dépenses et les paiements d'un chantier ou d'un projet, quelle que soit leur catégorie : vous voyez son coût total, ce qui est encaissé et la marge.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($active->isNotEmpty())
         <ul class="list">
@@ -19,7 +18,7 @@
                 @endphp
                 <li>
                     <a class="list-item" href="{{ route('tags.show', $tag) }}">
-                        <span class="tx-icon" style="background:{{ $tag->color }}" aria-hidden="true"><x-icon name="tag" /></span>
+                        <span class="tx-icon" style="--c:{{ $tag->color }}" aria-hidden="true"><x-icon name="tag" /></span>
                         <span class="list-main">
                             <strong>{{ $tag->name }}</strong>
                             <span class="muted small">{{ $row['count'] }} mouvement{{ $row['count'] > 1 ? 's' : '' }}
@@ -45,7 +44,7 @@
     @endif
 
     <details class="card" @if ($errors->any() || $active->isEmpty()) open @endif>
-        <summary><strong>+ Nouveau chantier ou projet</strong></summary>
+        <summary class="row-add"><x-icon name="plus-circle" /> <span>Nouveau chantier ou projet</span></summary>
         <form method="POST" action="{{ route('tags.store') }}" style="margin-top:1rem">
             @csrf
             <div class="form-grid cols-2">
@@ -60,7 +59,7 @@
 
     @if ($archived->isNotEmpty())
         <details class="card">
-            <summary><strong>Terminés ({{ $archived->count() }})</strong></summary>
+            <summary><span>Terminés ({{ $archived->count() }})</span></summary>
             <ul class="stat-list" style="margin-top:.5rem">
                 @foreach ($archived as $row)
                     <li><a href="{{ route('tags.show', $row['tag']) }}">{{ $row['tag']->name }}</a><strong><x-money-amount :value="$row['income'] - $row['expense']" signed /></strong></li>

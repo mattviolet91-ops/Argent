@@ -1,14 +1,13 @@
 @extends('layouts.app', ['title' => 'Qui me doit quoi'])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Qui me doit quoi</h1>
             <p>L'argent prêté ou avancé à un ami, un client, un associé… et les remboursements. Avec une date, vous êtes prévenu si le remboursement tarde.</p>
         </div>
     </div>
+    @include('_nav')
 
     <div class="grid money-mini">
         <div class="card kpi"><span class="label">On vous doit</span><span class="value m-pos"><x-money-amount :value="$owedToMe" /></span></div>
@@ -43,7 +42,7 @@
     @endif
 
     <details class="card" @if ($errors->any() || $open->isEmpty()) open @endif>
-        <summary><strong>+ Noter un prêt, une avance ou un remboursement</strong></summary>
+        <summary class="row-add"><x-icon name="plus-circle" /> <span>Noter un prêt, une avance ou un remboursement</span></summary>
         <form method="POST" action="{{ route('loans.store') }}" style="margin-top:1rem">
             @csrf
             <div class="form-grid cols-2">
@@ -65,7 +64,7 @@
 
     @if ($settled->isNotEmpty())
         <details class="card">
-            <summary><strong>Comptes soldés ({{ $settled->count() }})</strong></summary>
+            <summary><span>Comptes soldés ({{ $settled->count() }})</span></summary>
             <ul class="stat-list" style="margin-top:.5rem">
                 @foreach ($settled as $person)
                     <li><a href="{{ route('loans.show', $person) }}">{{ $person->name }} <span class="small muted">· {{ $person->relationLabel() }}</span></a><span class="small muted">{{ $person->archived_at ? 'archivé' : 'quittes' }}</span></li>

@@ -1,14 +1,13 @@
 @extends('layouts.app', ['title' => 'Objectifs'])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Objectifs</h1>
             <p>Un projet (nouvelle voiture, vacances…) avec son compte séparé et ses dépôts, ou un objectif du mois : encaisser, gagner, ne pas trop dépenser.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($goals->isEmpty())
         <div class="card empty"><x-icon name="target" /><h2>Aucun objectif</h2><p>Ajoutez votre premier objectif ci-dessous, par exemple « Nouvelle voiture ».</p></div>
@@ -18,7 +17,7 @@
                 @php $goal = $item['goal']; @endphp
                 <a class="card goal-card kpi-link" href="{{ $goal->isSaving() ? route('goals.show', $goal) : '#objectif-'.$goal->id }}" id="objectif-{{ $goal->id }}">
                     <div class="goal-title">
-                        <span class="tx-icon" style="background:{{ $goal->isSaving() ? '#0EA5E9' : 'var(--accent-strong)' }}" aria-hidden="true"><x-icon :name="$goal->iconName()" /></span>
+                        <span class="tx-icon" style="--c:{{ $goal->isSaving() ? '#0EA5E9' : 'var(--accent-strong)' }}" aria-hidden="true"><x-icon :name="$goal->iconName()" /></span>
                         <span class="list-main"><strong>{{ $goal->name }}</strong>
                             <span class="small muted">
                                 @if ($goal->isSaving())
@@ -55,8 +54,8 @@
         </div>
     @endif
 
-    <details class="card" style="margin-top:1rem" @if ($errors->any() || $goals->isEmpty()) open @endif>
-        <summary><strong>+ Nouvel objectif</strong></summary>
+    <details class="card" @if ($errors->any() || $goals->isEmpty()) open @endif>
+        <summary class="row-add"><x-icon name="plus-circle" /> <span>Nouvel objectif</span></summary>
         <form method="POST" action="{{ route('goals.store') }}" style="margin-top:1rem">
             @csrf
             @include('goals._fields', ['goal' => null])
@@ -65,15 +64,17 @@
     </details>
 
     @if ($archived->isNotEmpty())
-        <div class="card">
-            <h2>Archivés</h2>
-            <ul class="stat-list">
-                @foreach ($archived as $goal)
-                    <li><a href="{{ $goal->isSaving() ? route('goals.show', $goal) : '#' }}">{{ $goal->name }}{{ $goal->achieved_at ? ' · atteint le '.$goal->achieved_at->format('d/m/Y') : '' }}</a>
-                        <form method="POST" action="{{ route('goals.destroy', $goal) }}" data-confirm="Supprimer cet objectif ?">@csrf @method('DELETE')<button class="icon-btn icon-btn-sm" type="submit"><x-icon name="trash" /><span class="visually-hidden">Supprimer</span></button></form>
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Archivés</h2></div>
+            <div class="card">
+                <ul class="stat-list">
+                    @foreach ($archived as $goal)
+                        <li><a href="{{ $goal->isSaving() ? route('goals.show', $goal) : '#' }}">{{ $goal->name }}{{ $goal->achieved_at ? ' · atteint le '.$goal->achieved_at->format('d/m/Y') : '' }}</a>
+                            <form method="POST" action="{{ route('goals.destroy', $goal) }}" data-confirm="Supprimer cet objectif ?">@csrf @method('DELETE')<button class="icon-btn icon-btn-sm" type="submit"><x-icon name="trash" /><span class="visually-hidden">Supprimer</span></button></form>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
     @endif
 @endsection

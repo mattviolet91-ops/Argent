@@ -6,14 +6,17 @@
 @endphp
 
 @section('content')
+    <div class="page-head"><div><h1>Mouvements</h1></div></div>
     @include('_nav')
-    @include('_scope')
-    @include('_period')
+    <div class="filter-bar">
+        @include('_scope')
+        @include('_period')
+    </div>
 
     @php $filtered = $filters['q'] || $filters['compte'] || $filters['categorie'] !== '' || $filters['type'] !== '' || $filters['projet']; @endphp
     <details class="card money-filters" @if ($filtered) open @endif>
     <summary>Filtrer, rechercher{{ $filtered ? ' (filtre actif)' : '' }}</summary>
-    <form method="GET" action="{{ route('transactions.index') }}" class="filters" style="margin-top:1rem">
+    <form method="GET" action="{{ route('transactions.index') }}" class="filters">
         <input type="hidden" name="periode" value="{{ $period }}">
         @if ($period === 'perso')<input type="hidden" name="du" value="{{ $from->toDateString() }}"><input type="hidden" name="au" value="{{ $to->toDateString() }}">@endif
         <div class="form-grid cols-2">
@@ -66,7 +69,7 @@
         </div>
     </form>
     </details>
-    <div class="money-actions" style="margin-bottom:1rem">
+    <div class="action-bar">
         <a class="btn btn-secondary btn-sm" href="{{ route('import.create') }}"><x-icon name="upload" /> Importer un relevé</a>
         @if ($toClassify)<a class="btn btn-sm" href="{{ route('transactions.classify') }}"><x-icon name="check" /> Classer perso / pro ({{ $toClassify }})</a>@endif
         <a class="btn btn-secondary btn-sm" href="{{ route('export') }}"><x-icon name="file" /> Tout télécharger</a>
@@ -84,13 +87,14 @@
             <p><button class="btn" type="button" data-open-sheet="money-add"><x-icon name="plus" /> Ajouter</button></p>
         </div>
     @else
-        <ul class="list">
-            @foreach ($byDay as $day => $items)
-                <li class="tx-day"><span>{{ ucfirst(\Illuminate\Support\Carbon::parse($day)->locale('fr')->isoFormat('dddd D MMMM YYYY')) }}</span><x-money-amount :value="$items->reject(fn ($t) => $t->isTransfer())->sum('amount')" signed /></li>
+        @foreach ($byDay as $day => $items)
+            <section class="section">
+                <div class="section-head tx-day"><h2>{{ ucfirst(\Illuminate\Support\Carbon::parse($day)->locale('fr')->isoFormat('dddd D MMMM')) }}@if (! \Illuminate\Support\Carbon::parse($day)->isCurrentYear()) {{ substr($day, 0, 4) }}@endif</h2><x-money-amount :value="$items->reject(fn ($t) => $t->isTransfer())->sum('amount')" signed /></div>
+                <ul class="list">
                 @foreach ($items as $t)
                     <li>
                         <a class="list-item" href="{{ route('transactions.edit', $t) }}">
-                            <span class="tx-icon" style="background:{{ $t->isTransfer() ? 'var(--accent-strong)' : ($t->category?->color ?? '#B0BEC5') }}" aria-hidden="true">
+                            <span class="tx-icon" style="--c:{{ $t->isTransfer() ? 'var(--accent-strong)' : ($t->category?->color ?? '#B0BEC5') }}" aria-hidden="true">
                                 @if ($t->isTransfer())<x-icon name="swap" />@elseif ($t->amount > 0)<x-icon name="arrow-down" />@else<x-icon name="arrow-up" />@endif
                             </span>
                             <span class="list-main">
@@ -116,8 +120,9 @@
                         </a>
                     </li>
                 @endforeach
-            @endforeach
-        </ul>
+                </ul>
+            </section>
+        @endforeach
         {{ $transactions->links('components.pagination') }}
     @endif
 

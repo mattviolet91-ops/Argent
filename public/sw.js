@@ -1,13 +1,13 @@
 // Service worker de l'app Argent : notifications (Web Push) et page hors ligne.
 // Le téléphone ne garde que la page vide « hors ligne » et les fichiers de l'app (css, js,
-// icônes, polices) : jamais une page avec des chiffres. Le résumé lisible hors ligne est
+// icônes) : jamais une page avec des chiffres. Le résumé lisible hors ligne est
 // rangé à part, chiffré avec le code Argent (js/offline.js).
 var CACHE = 'argent-offline';
 var SHELL = '/hors-ligne';
-var ASSET = /^\/(css|js|fonts|icons)\//;
+var ASSET = /^\/(css|js|icons)\//;
 var TIMEOUT_MS = 15000;
 
-// Page hors ligne + tout ce qu'elle charge (et les polices du css), rangés dans le cache.
+// Page hors ligne + tout ce qu'elle charge, rangés dans le cache.
 var cacheShell = function () {
   return fetch(SHELL, { cache: 'no-store', credentials: 'same-origin' }).then(function (response) {
     if (!response.ok) { throw new Error('HTTP ' + response.status); }
@@ -17,24 +17,15 @@ var cacheShell = function () {
       var assets = urls.map(function (url) { return new URL(url.replace(/&amp;/g, '&'), self.location.origin); })
         .filter(function (url) { return url.origin === self.location.origin && ASSET.test(url.pathname); })
         .map(function (url) { return url.pathname + url.search; });
-      var css = assets.filter(function (url) { return /\.css(\?|$)/.test(url); });
-      return Promise.all(css.map(function (url) {
-        return fetch(url).then(function (r) { return r.text(); }).then(function (text) {
-          var fonts = [];
-          text.replace(/url\(["']?([^"')]+)["']?\)/g, function (all, url) { fonts.push(new URL(url, self.location.origin + '/css/').pathname); return all; });
-          return fonts.filter(function (url) { return ASSET.test(url); });
-        }).catch(function () { return []; });
-      })).then(function (lists) {
-        var all = assets.concat.apply(assets, lists).concat(['/icons/icon-192.png', '/manifest.webmanifest']);
-        return caches.open(CACHE).then(function (cache) {
-          return Promise.all(all.map(function (url) {
-            return fetch(url).then(function (r) { if (r.ok) { return cache.put(url, r); } }).catch(function () {});
-          })).then(function () { return cache.put(SHELL, response); }).then(function () {
-            // Les anciennes versions des fichiers sont retirées.
-            var keep = all.concat([SHELL]).map(function (url) { return new URL(url, self.location.origin).href; });
-            return cache.keys().then(function (keys) {
-              return Promise.all(keys.filter(function (req) { return keep.indexOf(req.url) === -1; }).map(function (req) { return cache.delete(req); }));
-            });
+      var all = assets.concat(['/icons/icon-192.png', '/manifest.webmanifest']);
+      return caches.open(CACHE).then(function (cache) {
+        return Promise.all(all.map(function (url) {
+          return fetch(url).then(function (r) { if (r.ok) { return cache.put(url, r); } }).catch(function () {});
+        })).then(function () { return cache.put(SHELL, response); }).then(function () {
+          // Les anciennes versions des fichiers sont retirées.
+          var keep = all.concat([SHELL]).map(function (url) { return new URL(url, self.location.origin).href; });
+          return cache.keys().then(function (keys) {
+            return Promise.all(keys.filter(function (req) { return keep.indexOf(req.url) === -1; }).map(function (req) { return cache.delete(req); }));
           });
         });
       });

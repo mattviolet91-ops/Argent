@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => $goal->name])
+@extends('layouts.app', ['title' => $goal->name, 'back' => route('goals.index')])
 
 @php
     use App\Support\Money;
@@ -12,9 +12,7 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
-    <div class="goal-hero card">
+    <div class="page-hero">
         <div class="goal-ring">
             <svg viewBox="0 0 120 120" role="img" aria-label="{{ $percent }} % de l'objectif">
                 <circle cx="60" cy="60" r="52" class="ring-track" />
@@ -39,7 +37,7 @@
         </div>
     </div>
 
-    <div class="money-actions" style="margin:1rem 0">
+    <div class="{{ $goal->account ? 'action-bar' : 'money-actions' }}">
         @if ($goal->account)
             <button class="btn" type="button" data-open-sheet="goal-deposit"><x-icon name="arrow-down" /> Déposer</button>
             <button class="btn btn-secondary" type="button" data-open-sheet="goal-withdraw"><x-icon name="arrow-up" /> Retirer</button>
@@ -58,91 +56,97 @@
     @error('contribution')<p class="error">{{ $message }}</p>@enderror
 
     @if ($percent < 100)
-        <div class="card">
-            <h2>Le rythme</h2>
-            <ul class="stat-list">
-                @isset($p['needed_monthly'])
-                    <li><span>À mettre de côté chaque mois pour l'échéance</span><strong><x-money-amount :value="$p['needed_monthly']" /></strong></li>
-                @endisset
-                @if (($p['monthly_auto'] ?? 0) > 0)
-                    <li><span>Versements automatiques (par mois)</span><strong><x-money-amount :value="$p['monthly_auto']" /></strong></li>
-                @endif
-                @if (($p['planned'] ?? 0) !== 0)
-                    <li><span>Dépôts déjà prévus</span><strong><x-money-amount :value="$p['planned']" /></strong></li>
-                @endif
-                @isset($p['projection'])
-                    <li><span>À ce rythme, objectif atteint</span>
-                        <strong class="{{ $p['on_track'] ? 'm-pos' : 'm-neg' }}">en {{ $p['projection']->locale('fr')->isoFormat('MMMM YYYY') }}{{ $goal->deadline ? ($p['on_track'] ? ' · dans les temps' : ' · en retard') : '' }}</strong></li>
-                @endisset
-                @if (! isset($p['needed_monthly']) && ! isset($p['projection']))
-                    <li><span>{{ $goal->deadline ? 'Échéance passée' : 'Pas de date d\'échéance' }}</span><span class="small muted">Ajoutez une date ou un versement automatique pour voir le rythme.</span></li>
-                @endif
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Le rythme</h2></div>
+            <div class="card">
+                <ul class="stat-list">
+                    @isset($p['needed_monthly'])
+                        <li><span>À mettre de côté chaque mois pour l'échéance</span><strong><x-money-amount :value="$p['needed_monthly']" /></strong></li>
+                    @endisset
+                    @if (($p['monthly_auto'] ?? 0) > 0)
+                        <li><span>Versements automatiques (par mois)</span><strong><x-money-amount :value="$p['monthly_auto']" /></strong></li>
+                    @endif
+                    @if (($p['planned'] ?? 0) !== 0)
+                        <li><span>Dépôts déjà prévus</span><strong><x-money-amount :value="$p['planned']" /></strong></li>
+                    @endif
+                    @isset($p['projection'])
+                        <li><span>À ce rythme, objectif atteint</span>
+                            <strong class="{{ $p['on_track'] ? 'm-pos' : 'm-neg' }}">en {{ $p['projection']->locale('fr')->isoFormat('MMMM YYYY') }}{{ $goal->deadline ? ($p['on_track'] ? ' · dans les temps' : ' · en retard') : '' }}</strong></li>
+                    @endisset
+                    @if (! isset($p['needed_monthly']) && ! isset($p['projection']))
+                        <li><span>{{ $goal->deadline ? 'Échéance passée' : 'Pas de date d\'échéance' }}</span><span class="small muted">Ajoutez une date ou un versement automatique pour voir le rythme.</span></li>
+                    @endif
+                </ul>
+            </div>
+        </section>
     @endif
 
     @if ($goal->account)
-        <div class="card">
-            <div class="card-head"><h2>Versements automatiques</h2></div>
-            @if ($autos->isNotEmpty())
-                <ul class="stat-list">
-                    @foreach ($autos as $auto)
-                        <li>
-                            <span>{{ $auto->frequencyLabel() }} depuis « {{ $auto->account?->name }} » <span class="small muted">· prochain le {{ $auto->next_on->format('d/m/Y') }}{{ $auto->active ? '' : ' · en pause' }}</span></span>
-                            <span class="money-actions">
-                                <strong><x-money-amount :value="$auto->amount" /></strong>
-                                <form method="POST" action="{{ route('recurrings.update', $auto) }}">@csrf @method('PUT')<input type="hidden" name="toggle" value="1"><button class="link-btn small" type="submit">{{ $auto->active ? 'Pause' : 'Reprendre' }}</button></form>
-                                <form method="POST" action="{{ route('recurrings.destroy', $auto) }}" data-confirm="Arrêter ce versement automatique ?">@csrf @method('DELETE')<button class="link-btn small" type="submit">Arrêter</button></form>
-                            </span>
-                        </li>
-                    @endforeach
-                </ul>
-            @else
-                <p class="small muted" style="margin-top:0">Mettez de côté sans y penser : un virement automatique vers cet objectif, chaque mois par exemple.</p>
-            @endif
-            <details @if ($errors->hasAny(['auto_amount', 'from_account_id', 'frequency', 'next_on'])) open @endif>
-                <summary class="small"><strong>+ Programmer un versement</strong></summary>
-                <form method="POST" action="{{ route('goals.automatic', $goal) }}" class="form-grid cols-2" style="margin-top:.75rem">
-                    @csrf
-                    <x-field name="auto_amount" label="Montant (€)" required inputmode="decimal" :value="isset($p['needed_monthly']) ? Money::format($p['needed_monthly'], false) : ''" placeholder="ex. 200" />
-                    <div class="field">
-                        <label for="from_account_id">Depuis le compte</label>
-                        <select id="from_account_id" name="from_account_id">
-                            @foreach ($sourceAccounts as $account)
-                                <option value="{{ $account->id }}" @selected((string) old('from_account_id', $defaultSource?->id) === (string) $account->id)>{{ $account->name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <x-select name="frequency" label="Fréquence" :options="\App\Models\MoneyRecurring::FREQUENCIES" value="mensuel" :placeholder="false" />
-                    <x-field name="next_on" label="Premier versement le" type="date" :value="today()->toDateString()" required />
-                    <div class="span-2"><button class="btn btn-sm" type="submit"><x-icon name="repeat" /> Programmer</button></div>
-                </form>
-            </details>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Versements automatiques</h2></div>
+            <div class="card">
+                @if ($autos->isNotEmpty())
+                    <ul class="stat-list">
+                        @foreach ($autos as $auto)
+                            <li>
+                                <span>{{ $auto->frequencyLabel() }} depuis « {{ $auto->account?->name }} » <span class="small muted">· prochain le {{ $auto->next_on->format('d/m/Y') }}{{ $auto->active ? '' : ' · en pause' }}</span></span>
+                                <span class="money-actions">
+                                    <strong><x-money-amount :value="$auto->amount" /></strong>
+                                    <form method="POST" action="{{ route('recurrings.update', $auto) }}">@csrf @method('PUT')<input type="hidden" name="toggle" value="1"><button class="link-btn small" type="submit">{{ $auto->active ? 'Pause' : 'Reprendre' }}</button></form>
+                                    <form method="POST" action="{{ route('recurrings.destroy', $auto) }}" data-confirm="Arrêter ce versement automatique ?">@csrf @method('DELETE')<button class="link-btn small" type="submit">Arrêter</button></form>
+                                </span>
+                            </li>
+                        @endforeach
+                    </ul>
+                @else
+                    <p class="small muted" style="margin-top:0">Mettez de côté sans y penser : un virement automatique vers cet objectif, chaque mois par exemple.</p>
+                @endif
+                <details @if ($errors->hasAny(['auto_amount', 'from_account_id', 'frequency', 'next_on'])) open @endif>
+                    <summary class="small"><strong>+ Programmer un versement</strong></summary>
+                    <form method="POST" action="{{ route('goals.automatic', $goal) }}" class="form-grid cols-2" style="margin-top:.75rem">
+                        @csrf
+                        <x-field name="auto_amount" label="Montant (€)" required inputmode="decimal" :value="isset($p['needed_monthly']) ? Money::format($p['needed_monthly'], false) : ''" placeholder="ex. 200" />
+                        <div class="field">
+                            <label for="from_account_id">Depuis le compte</label>
+                            <select id="from_account_id" name="from_account_id">
+                                @foreach ($sourceAccounts as $account)
+                                    <option value="{{ $account->id }}" @selected((string) old('from_account_id', $defaultSource?->id) === (string) $account->id)>{{ $account->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <x-select name="frequency" label="Fréquence" :options="\App\Models\MoneyRecurring::FREQUENCIES" value="mensuel" :placeholder="false" />
+                        <x-field name="next_on" label="Premier versement le" type="date" :value="today()->toDateString()" required />
+                        <div class="span-2"><button class="btn btn-sm" type="submit"><x-icon name="repeat" /> Programmer</button></div>
+                    </form>
+                </details>
+            </div>
+        </section>
 
-        <div class="card">
-            <div class="card-head"><h2>Dépôts et retraits</h2><a class="small" href="{{ route('transactions.index', ['compte' => $goal->account_id, 'periode' => 'tout']) }}">Tout voir</a></div>
-            @if ($movements->isEmpty())
-                <p class="muted" style="margin:0">Aucun dépôt pour l'instant. Touchez « Déposer » pour commencer.</p>
-            @else
-                <ul class="stat-list">
-                    @foreach ($movements as $t)
-                        <li>
-                            <span>{{ $t->occurred_on->format('d/m/Y') }} · {{ $t->amount >= 0 ? 'Dépôt' : 'Retrait' }}
-                                @if ($t->occurred_on->isFuture())<span class="badge badge-info">prévu</span>@endif
-                                @if ($t->source === 'recurring')<span class="badge">auto</span>@endif
-                                @if ($t->notes)<span class="small muted">· {{ $t->notes }}</span>@endif
-                            </span>
-                            <strong><x-money-amount :value="$t->amount" signed /></strong>
-                        </li>
-                    @endforeach
-                </ul>
-            @endif
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Dépôts et retraits</h2><a class="small" href="{{ route('transactions.index', ['compte' => $goal->account_id, 'periode' => 'tout']) }}">Tout voir</a></div>
+            <div class="card">
+                @if ($movements->isEmpty())
+                    <p class="muted" style="margin:0">Aucun dépôt pour l'instant. Touchez « Déposer » pour commencer.</p>
+                @else
+                    <ul class="stat-list">
+                        @foreach ($movements as $t)
+                            <li>
+                                <span>{{ $t->occurred_on->format('d/m/Y') }} · {{ $t->amount >= 0 ? 'Dépôt' : 'Retrait' }}
+                                    @if ($t->occurred_on->isFuture())<span class="badge badge-info">prévu</span>@endif
+                                    @if ($t->source === 'recurring')<span class="badge">auto</span>@endif
+                                    @if ($t->notes)<span class="small muted">· {{ $t->notes }}</span>@endif
+                                </span>
+                                <strong><x-money-amount :value="$t->amount" signed /></strong>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </div>
+        </section>
     @endif
 
     <details class="card" @if ($errors->hasAny(['name', 'target', 'deadline', 'icon'])) open @endif>
-        <summary><strong>Modifier l'objectif</strong></summary>
+        <summary><span>Modifier l'objectif</span></summary>
         <form method="POST" action="{{ route('goals.update', $goal) }}" style="margin-top:1rem">
             @csrf
             @method('PUT')
@@ -160,11 +164,12 @@
     @if ($goal->account)
         @foreach (['deposit' => ['Déposer', 'Depuis le compte', 'goals.deposit'], 'withdraw' => ['Retirer', 'Vers le compte', 'goals.withdraw']] as $mode => [$title, $accountLabel, $route])
             <dialog class="sheet" id="goal-{{ $mode }}" aria-labelledby="goal-{{ $mode }}-title" @if ($moveErrors && old('mode') === $mode) data-open-on-load @endif>
-                <div class="card-head">
-                    <h2 id="goal-{{ $mode }}-title">{{ $title }} · {{ $goal->name }}</h2>
-                    <button class="icon-btn" type="button" data-close-sheet><x-icon name="x" /><span class="visually-hidden">Fermer</span></button>
+                <div class="sheet-head">
+                    <button class="sheet-btn" type="button" data-close-sheet>Annuler</button>
+                    <h2 id="goal-{{ $mode }}-title">{{ $goal->name }}</h2>
+                    <button class="sheet-btn is-main" type="submit" form="goal-{{ $mode }}-form">{{ $title }}</button>
                 </div>
-                <form method="POST" action="{{ route($route, $goal) }}" class="form-grid">
+                <form method="POST" action="{{ route($route, $goal) }}" class="form-grid" id="goal-{{ $mode }}-form">
                     @csrf
                     <input type="hidden" name="mode" value="{{ $mode }}">
                     <div class="field @error('move_amount') has-error @enderror">
@@ -186,7 +191,6 @@
                         @if ($mode === 'deposit')<span class="hint">Une date à venir = dépôt prévu, compté ce jour-là.</span>@endif
                     </div>
                     <x-field name="notes" label="Note" placeholder="facultatif" maxlength="500" />
-                    <button class="btn btn-block" type="submit">{{ $title }}</button>
                 </form>
             </dialog>
         @endforeach

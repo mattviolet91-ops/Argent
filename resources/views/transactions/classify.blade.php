@@ -1,8 +1,6 @@
-@extends('layouts.app', ['title' => 'À classer'])
+@extends('layouts.app', ['title' => 'À classer', 'back' => route('transactions.index')])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Perso ou pro ?</h1>
@@ -25,7 +23,7 @@
             <p><a class="btn btn-secondary" href="{{ route('import.create') }}"><x-icon name="upload" /> Importer un relevé</a></p>
         </div>
     @else
-        <form method="POST" action="{{ route('transactions.classify.store') }}" data-busy="Enregistrement…">
+        <form method="POST" action="{{ route('transactions.classify.store') }}" class="stack" data-busy="Enregistrement…">
             @csrf
             <div class="card import-tools">
                 <span><strong>{{ $total }}</strong> à classer{{ $total > $transactions->count() ? ' · '.$transactions->count().' sur cette page' : '' }}</span>

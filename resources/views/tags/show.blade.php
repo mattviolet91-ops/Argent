@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => $tag->name])
+@extends('layouts.app', ['title' => $tag->name, 'back' => route('tags.index')])
 
 @php
     $net = $stats['income'] - $stats['expense'];
@@ -6,13 +6,9 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
-    <p class="small"><a href="{{ route('tags.index') }}"><x-icon name="chevron-left" class="icon icon-inline" /> Chantiers et projets</a></p>
-
     <div class="page-head">
         <div>
-            <h1><span class="tag-chip tag-chip-lg" style="background:{{ $tag->color }}"><x-icon name="tag" class="icon icon-inline" /> {{ $tag->name }}</span></h1>
+            <h1 class="has-icon"><span class="tx-icon" style="--c:{{ $tag->color }}" aria-hidden="true"><x-icon name="tag" /></span>{{ $tag->name }}</h1>
             @if ($stats['first_on'])
                 <p>Du {{ \Illuminate\Support\Carbon::parse($stats['first_on'])->format('d/m/Y') }} au {{ \Illuminate\Support\Carbon::parse($stats['last_on'])->format('d/m/Y') }} · {{ $stats['count'] }} mouvement{{ $stats['count'] > 1 ? 's' : '' }}{{ $tag->archived_at ? ' · terminé' : '' }}</p>
             @endif
@@ -37,39 +33,43 @@
     @endif
 
     @if ($categories->isNotEmpty())
-        <div class="card">
-            <h2>Où part l'argent</h2>
-            <ul class="cat-list">
-                @foreach ($categories as $item)
-                    <li>
-                        <span class="swatch-dot" style="background:{{ $item['color'] }}"></span>
-                        <span>{{ $item['name'] }}</span>
-                        <strong><x-money-amount :value="$item['amount']" /></strong>
-                        <span class="cat-bar" aria-hidden="true"><span style="width:{{ max(2, (int) round($item['amount'] * 100 / max(1, $categories->first()['amount']))) }}%;background:{{ $item['color'] }}"></span></span>
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Où part l'argent</h2></div>
+            <div class="card">
+                <ul class="cat-list">
+                    @foreach ($categories as $item)
+                        <li>
+                            <span class="swatch-dot" style="background:{{ $item['color'] }}"></span>
+                            <span>{{ $item['name'] }}</span>
+                            <strong><x-money-amount :value="$item['amount']" /></strong>
+                            <span class="cat-bar" aria-hidden="true"><span style="width:{{ max(2, (int) round($item['amount'] * 100 / max(1, $categories->first()['amount']))) }}%;background:{{ $item['color'] }}"></span></span>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
     @endif
 
-    <div class="card">
-        <div class="card-head"><h2>Mouvements</h2><a class="small" href="{{ route('transactions.index', ['projet' => $tag->id, 'periode' => 'tout']) }}">Dans Mouvements</a></div>
-        @if ($transactions->isEmpty())
-            <p class="muted" style="margin:0">Aucun mouvement pour l'instant. Écrivez « {{ $tag->name }} » dans le champ « Chantier / projet » d'une dépense ou d'un paiement (aussi ceux venus de l'app de devis).</p>
-        @else
-            <ul class="stat-list">
-                @foreach ($transactions as $t)
-                    <li>
-                        <a href="{{ route('transactions.edit', $t) }}" class="cal-line"><span class="swatch-dot" style="background:{{ $t->category?->color ?? '#B0BEC5' }}"></span>{{ $t->occurred_on->format('d/m') }} · {{ $t->label }} <span class="small muted">· {{ $t->category?->name ?? 'Sans catégorie' }}</span></a>
-                        <strong><x-money-amount :value="$t->amount" :signed="! $t->isTransfer()" /></strong>
-                    </li>
-                @endforeach
-            </ul>
-        @endif
-    </div>
+    <section class="section">
+        <div class="section-head"><h2>Mouvements</h2><a class="small" href="{{ route('transactions.index', ['projet' => $tag->id, 'periode' => 'tout']) }}">Dans Mouvements</a></div>
+        <div class="card">
+            @if ($transactions->isEmpty())
+                <p class="muted" style="margin:0">Aucun mouvement pour l'instant. Écrivez « {{ $tag->name }} » dans le champ « Chantier / projet » d'une dépense ou d'un paiement (aussi ceux venus de l'app de devis).</p>
+            @else
+                <ul class="stat-list">
+                    @foreach ($transactions as $t)
+                        <li>
+                            <a href="{{ route('transactions.edit', $t) }}" class="cal-line"><span class="swatch-dot" style="background:{{ $t->category?->color ?? '#B0BEC5' }}"></span>{{ $t->occurred_on->format('d/m') }} · {{ $t->label }} <span class="small muted">· {{ $t->category?->name ?? 'Sans catégorie' }}</span></a>
+                            <strong><x-money-amount :value="$t->amount" :signed="! $t->isTransfer()" /></strong>
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </div>
+    </section>
 
     <details class="card" @if ($errors->any()) open @endif>
-        <summary><strong>Modifier</strong></summary>
+        <summary><span>Modifier</span></summary>
         <form method="POST" action="{{ route('tags.update', $tag) }}" style="margin-top:1rem">
             @csrf
             @method('PUT')

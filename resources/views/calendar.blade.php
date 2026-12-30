@@ -9,16 +9,17 @@
 @endphp
 
 @section('content')
+    <div class="page-head">
+        <div><h1>Calendrier</h1></div>
+        @unless ($isCurrent)<a class="btn btn-secondary" href="{{ route('calendar') }}">Aujourd'hui</a>@endunless
+    </div>
     @include('_nav')
     @include('_scope')
 
     <div class="cal-head">
         <a class="icon-btn" href="{{ route('calendar', ['mois' => $previous->format('Y-m')]) }}" title="Mois précédent"><x-icon name="chevron-left" /><span class="visually-hidden">Mois précédent</span></a>
-        <h1>{{ $monthName }}</h1>
+        <h2>{{ $monthName }}</h2>
         <a class="icon-btn" href="{{ route('calendar', ['mois' => $next->format('Y-m')]) }}" title="Mois suivant"><x-icon name="chevron-right" /><span class="visually-hidden">Mois suivant</span></a>
-        @unless ($isCurrent)
-            <a class="btn btn-sm btn-secondary" href="{{ route('calendar') }}">Aujourd'hui</a>
-        @endunless
     </div>
 
     <div class="grid money-mini">
@@ -64,46 +65,50 @@
     </div>
 
     @if ($selected)
-        <div class="card" id="jour">
-            <div class="card-head"><h2>{{ ucfirst($selected->locale('fr')->isoFormat('dddd D MMMM')) }}</h2>
+        <section class="section" id="jour">
+            <div class="section-head"><h2>{{ ucfirst($selected->locale('fr')->isoFormat('dddd D MMMM')) }}</h2>
                 @if ($selected->lte(today()))<a class="small" href="{{ route('transactions.index', ['periode' => 'perso', 'du' => $selected->toDateString(), 'au' => $selected->toDateString()]) }}">Dans Mouvements</a>@endif
             </div>
-            @if ($dayTransactions->isEmpty() && $dayEvents->isEmpty())
-                <p class="muted" style="margin:0">{{ $selected->isAfter(today()) ? 'Rien de prévu ce jour-là.' : 'Aucun mouvement ce jour-là.' }}</p>
-            @else
+            <div class="card">
+                @if ($dayTransactions->isEmpty() && $dayEvents->isEmpty())
+                    <p class="muted" style="margin:0">{{ $selected->isAfter(today()) ? 'Rien de prévu ce jour-là.' : 'Aucun mouvement ce jour-là.' }}</p>
+                @else
+                    <ul class="stat-list">
+                        @foreach ($dayTransactions as $t)
+                            <li>
+                                <a href="{{ route('transactions.edit', $t) }}" class="cal-line">
+                                    <span class="swatch-dot" style="background:{{ $t->category?->color ?? ($t->isTransfer() ? 'var(--accent-strong)' : '#B0BEC5') }}"></span>{{ $t->label }}
+                                    <span class="small muted">· {{ $t->category?->name ?? ($t->isTransfer() ? 'Virement' : 'Sans catégorie') }} · {{ $t->account?->name }}</span>
+                                    @if ($t->occurred_on->isAfter(today()))<span class="badge badge-info">prévu</span>@endif
+                                </a>
+                                <strong><x-money-amount :value="$t->amount" :signed="! $t->isTransfer()" /></strong>
+                            </li>
+                        @endforeach
+                        @foreach ($dayEvents as $event)
+                            <li>
+                                <a href="{{ $event['url'] }}" class="cal-line"><span class="badge {{ $tags[$event['kind']] ?? '' }}">{{ $event['tag'] }}</span> {{ $event['label'] }}</a>
+                                @if ($event['amount'] !== null)<strong><x-money-amount :value="$event['amount']" :signed="$event['signed']" /></strong>@endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </div>
+        </section>
+    @endif
+
+    @if ($upcoming->isNotEmpty())
+        <section class="section">
+            <div class="section-head"><h2>À venir en {{ $month->locale('fr')->isoFormat('MMMM') }}</h2><a class="small" href="{{ route('recurrings.index') }}">Fixes</a></div>
+            <div class="card">
                 <ul class="stat-list">
-                    @foreach ($dayTransactions as $t)
+                    @foreach ($upcoming->take(15) as $event)
                         <li>
-                            <a href="{{ route('transactions.edit', $t) }}" class="cal-line">
-                                <span class="swatch-dot" style="background:{{ $t->category?->color ?? ($t->isTransfer() ? 'var(--accent-strong)' : '#B0BEC5') }}"></span>{{ $t->label }}
-                                <span class="small muted">· {{ $t->category?->name ?? ($t->isTransfer() ? 'Virement' : 'Sans catégorie') }} · {{ $t->account?->name }}</span>
-                                @if ($t->occurred_on->isAfter(today()))<span class="badge badge-info">prévu</span>@endif
-                            </a>
-                            <strong><x-money-amount :value="$t->amount" :signed="! $t->isTransfer()" /></strong>
-                        </li>
-                    @endforeach
-                    @foreach ($dayEvents as $event)
-                        <li>
-                            <a href="{{ $event['url'] }}" class="cal-line"><span class="badge {{ $tags[$event['kind']] ?? '' }}">{{ $event['tag'] }}</span> {{ $event['label'] }}</a>
+                            <a href="{{ $event['url'] }}" class="cal-line">{{ $event['date']->format('d/m') }} · <span class="badge {{ $tags[$event['kind']] ?? '' }}">{{ $event['tag'] }}</span> {{ $event['label'] }}</a>
                             @if ($event['amount'] !== null)<strong><x-money-amount :value="$event['amount']" :signed="$event['signed']" /></strong>@endif
                         </li>
                     @endforeach
                 </ul>
-            @endif
-        </div>
-    @endif
-
-    @if ($upcoming->isNotEmpty())
-        <div class="card">
-            <div class="card-head"><h2>À venir en {{ $month->locale('fr')->isoFormat('MMMM') }}</h2><a class="small" href="{{ route('recurrings.index') }}">Fixes</a></div>
-            <ul class="stat-list">
-                @foreach ($upcoming->take(15) as $event)
-                    <li>
-                        <a href="{{ $event['url'] }}" class="cal-line">{{ $event['date']->format('d/m') }} · <span class="badge {{ $tags[$event['kind']] ?? '' }}">{{ $event['tag'] }}</span> {{ $event['label'] }}</a>
-                        @if ($event['amount'] !== null)<strong><x-money-amount :value="$event['amount']" :signed="$event['signed']" /></strong>@endif
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+            </div>
+        </section>
     @endif
 @endsection

@@ -68,9 +68,25 @@ class ToolsTest extends TestCase
     {
         $this->get(route('dashboard'))->assertOk()->assertSee('Au quotidien')->assertSee('Analyses')->assertSee('Chantiers et projets');
         $tabs = $this->get(route('credits.index'))->assertOk()->getContent();
-        $nav = substr($tabs, strpos($tabs, 'money-tabs'), 1500);
+        $nav = substr($tabs, strpos($tabs, 'class="section-tabs"'), 1500);
         $this->assertStringContainsString('Patrimoine', $nav);
         $this->assertStringNotContainsString('Mouvements', $nav);
+    }
+
+    public function test_bars_search_and_period_menu(): void
+    {
+        $page = $this->get(route('dashboard'))->assertOk()->assertSee('class="tab-bar"', false)->assertSee('id="sheet-search"', false);
+        // La recherche porte sur tous les mouvements, sans limite de date.
+        $page->assertSee('<input type="hidden" name="periode" value="tout">', false);
+        $this->add(['amount' => '12,00', 'label' => 'Vieux ticket Castorama', 'occurred_on' => '2025-02-03']);
+        $this->get(route('transactions.index', ['periode' => 'tout', 'q' => 'castorama']))->assertOk()->assertSee('Vieux ticket Castorama')->assertSee('Lundi 3 février 2025');
+        // Changer de période garde les autres filtres ; les dates ne partent que si on les choisit.
+        $this->get(route('transactions.index', ['type' => 'expense', 'periode' => 'mois']))->assertSee('<input type="hidden" name="type" value="expense">', false)->assertSee('data-period-dates  hidden', false);
+        $this->get(route('transactions.index', ['periode' => 'perso', 'du' => '2025-02-01', 'au' => '2025-02-28']))->assertSee('Vieux ticket Castorama')->assertDontSee('data-period-dates  hidden', false);
+
+        // App verrouillée : ni barre d'onglets, ni recherche, ni ajout.
+        $this->post(route('lock'));
+        $this->get(route('unlock'))->assertOk()->assertDontSee('tab-bar')->assertDontSee('sheet-search')->assertDontSee('money-add');
     }
 
     public function test_attachments_on_any_transaction(): void

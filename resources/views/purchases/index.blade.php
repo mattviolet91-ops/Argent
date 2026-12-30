@@ -11,14 +11,13 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Garanties et factures</h1>
             <p>Gardez la facture de vos achats (photo ou PDF) avec leur date de fin de garantie : vous êtes prévenu un mois avant qu'elle se termine.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($covered->isNotEmpty() || $others->isNotEmpty())
         <div class="grid money-mini">
@@ -38,7 +37,7 @@
     @endif
 
     <details class="card" id="ajouter" @if ($formOpen) open @endif>
-        <summary><strong>+ Ajouter un achat</strong></summary>
+        <summary class="row-add"><x-icon name="plus-circle" /> <span>Ajouter un achat</span></summary>
         @if ($fromTransaction)
             <p class="small muted">Depuis le mouvement « {{ $fromTransaction->label }} » du {{ $fromTransaction->occurred_on->format('d/m/Y') }}.</p>
         @endif
@@ -51,7 +50,7 @@
 
     @if ($others->isNotEmpty())
         <details class="card">
-            <summary><strong>Garantie terminée ou sans garantie ({{ $others->count() }})</strong></summary>
+            <summary><span>Garantie terminée ou sans garantie ({{ $others->count() }})</span></summary>
             <ul class="list" style="margin-top:.75rem">
                 @foreach ($others as $purchase)
                     @include('purchases._item', ['purchase' => $purchase])

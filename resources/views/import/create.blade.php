@@ -1,14 +1,13 @@
 @extends('layouts.app', ['title' => 'Relevés PDF'])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Mettre un relevé de compte</h1>
             <p>Le PDF que votre banque vous envoie chaque mois : l'app lit toutes les opérations, contrôle le total avec le solde du relevé, et vous les classez en perso ou pro.</p>
         </div>
     </div>
+    @include('_nav')
 
     <form method="POST" action="{{ route('import.preview') }}" enctype="multipart/form-data" class="card" data-busy="Lecture du fichier…">
         @csrf
@@ -54,34 +53,38 @@
         @endif
     </form>
 
-    @error('undo')<div class="alert alert-danger">{{ $message }}</div>@enderror
+    @error('undo')<div class="alert alert-error">{{ $message }}</div>@enderror
     @if ($batches->isNotEmpty())
-        <div class="card">
-            <h2>Derniers imports</h2>
-            <ul class="list import-batches">
-                @foreach ($batches as $batch)
-                    <li class="list-item">
-                        <span class="list-main"><strong>{{ $batch['account'] }}</strong>
-                            <span class="muted small">{{ $batch['at']->format('d/m à H:i') }} · {{ count($batch['ids']) }} opération{{ count($batch['ids']) > 1 ? 's' : '' }}</span>
-                            <span class="small"><x-money-amount :value="$batch['in']" /> · <x-money-amount :value="$batch['out']" /></span></span>
-                        <form method="POST" action="{{ route('import.undo') }}" data-confirm="Annuler cet import ? Ses {{ count($batch['ids']) }} opérations seront retirées de l'app, avec leurs justificatifs.">
-                            @csrf @method('DELETE')
-                            <input type="hidden" name="import" value="{{ $batch['id'] }}">
-                            <button class="btn btn-sm btn-secondary" type="submit">Annuler</button>
-                        </form>
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Derniers imports</h2></div>
+            <div class="card">
+                <ul class="list import-batches">
+                    @foreach ($batches as $batch)
+                        <li class="list-item">
+                            <span class="list-main"><strong>{{ $batch['account'] }}</strong>
+                                <span class="muted small">{{ $batch['at']->format('d/m à H:i') }} · {{ count($batch['ids']) }} opération{{ count($batch['ids']) > 1 ? 's' : '' }}</span>
+                                <span class="small"><x-money-amount :value="$batch['in']" /> · <x-money-amount :value="$batch['out']" /></span></span>
+                            <form method="POST" action="{{ route('import.undo') }}" data-confirm="Annuler cet import ? Ses {{ count($batch['ids']) }} opérations seront retirées de l'app, avec leurs justificatifs.">
+                                @csrf @method('DELETE')
+                                <input type="hidden" name="import" value="{{ $batch['id'] }}">
+                                <button class="btn btn-sm btn-secondary" type="submit">Annuler</button>
+                            </form>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
     @endif
 
-    <div class="card">
-        <h2>Où trouver le fichier ?</h2>
-        <ol class="howto-list">
-            <li><strong>Le plus simple :</strong> dans l'app de votre banque, ouvrez « Relevés » (ou « Documents ») et enregistrez le relevé PDF du mois dans Fichiers. Ici, choisissez-le (plusieurs mois d'un coup si vous voulez). Les relevés protégés par la banque se lisent aussi.</li>
-            <li><strong>Encore plus fiable :</strong> sur le site de la banque, « Télécharger » ou « Exporter » les opérations au format <strong>CSV</strong> (« Excel / tableur ») ou <strong>OFX</strong> (« Money »).</li>
-        </ol>
-        <p class="money-note">Les opérations déjà importées sont écartées toutes seules (même si deux relevés se recouvrent), et celles qui ressemblent à un paiement des devis déjà noté sont décochées. Vos catégories et vos choix perso / pro sont retenus pour les prochains imports.
-            Un compte où vous payez du perso <strong>et</strong> du pro ? Cochez « Compte mixte » sur ce compte (Comptes → le compte → Modifier).</p>
-    </div>
+    <section class="section">
+        <div class="section-head"><h2>Où trouver le fichier ?</h2></div>
+        <div class="card">
+            <ol class="howto-list">
+                <li><strong>Le plus simple :</strong> dans l'app de votre banque, ouvrez « Relevés » (ou « Documents ») et enregistrez le relevé PDF du mois dans Fichiers. Ici, choisissez-le (plusieurs mois d'un coup si vous voulez). Les relevés protégés par la banque se lisent aussi.</li>
+                <li><strong>Encore plus fiable :</strong> sur le site de la banque, « Télécharger » ou « Exporter » les opérations au format <strong>CSV</strong> (« Excel / tableur ») ou <strong>OFX</strong> (« Money »).</li>
+            </ol>
+            <p class="money-note">Les opérations déjà importées sont écartées toutes seules (même si deux relevés se recouvrent), et celles qui ressemblent à un paiement des devis déjà noté sont décochées. Vos catégories et vos choix perso / pro sont retenus pour les prochains imports.
+                Un compte où vous payez du perso <strong>et</strong> du pro ? Cochez « Compte mixte » sur ce compte (Comptes → le compte → Modifier).</p>
+        </div>
+    </section>
 @endsection

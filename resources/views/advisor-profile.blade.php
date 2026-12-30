@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => 'Faisons connaissance'])
+@extends('layouts.app', ['title' => 'Faisons connaissance', 'back' => route('advisor')])
 
 @php
     use App\Services\AdvisorProfile;
@@ -8,8 +8,6 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Faisons connaissance</h1>
@@ -17,7 +15,7 @@
         </div>
     </div>
 
-    <form method="POST" action="{{ route('advisor.profile.store') }}" class="advisor-questions">
+    <form method="POST" action="{{ route('advisor.profile.store') }}" class="advisor-questions stack">
         @csrf
         @foreach (AdvisorProfile::SECTIONS as $section => $keys)
             <h2 class="section-title">{{ $section }}</h2>

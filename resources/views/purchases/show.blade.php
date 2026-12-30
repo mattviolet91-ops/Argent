@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => $purchase->name])
+@extends('layouts.app', ['title' => $purchase->name, 'back' => route('purchases.index')])
 
 @php
     $status = $purchase->status();
@@ -6,15 +6,13 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
-    <p class="small"><a href="{{ route('purchases.index') }}"><x-icon name="chevron-left" class="icon icon-inline" /> Garanties et factures</a></p>
-
-    <div class="card">
-        <div class="card-head">
-            <h1 style="margin:0">{{ $purchase->name }}</h1>
-            @if ($purchase->amount)<strong class="purchase-price"><x-money-amount :value="$purchase->amount" /></strong>@endif
+    <div class="page-head">
+        <div>
+            <h1>{{ $purchase->name }}</h1>
+            @if ($purchase->amount)<p class="purchase-price"><x-money-amount :value="$purchase->amount" /></p>@endif
         </div>
+    </div>
+    <div class="card">
         @switch($status)
             @case('covered')
                 <div class="alert alert-success" style="margin:0 0 .75rem">Sous garantie jusqu'au <strong>{{ $purchase->warranty_until->format('d/m/Y') }}</strong> (encore {{ $days }} jours). Vous serez prévenu un mois avant.</div>
@@ -36,25 +34,27 @@
         </ul>
     </div>
 
-    <div class="card">
-        <div class="card-head"><h2>Facture</h2>
+    <section class="section" id="facture">
+        <div class="section-head"><h2>Facture</h2>
             @if ($purchase->hasFile())<span class="small muted">{{ number_format(($purchase->file_size ?? 0) / 1024, 0, ',', ' ') }} Ko</span>@endif
         </div>
-        @if (! $purchase->hasFile())
-            <p class="muted" style="margin:0">Pas encore de facture. Ajoutez une photo ou le PDF avec « Modifier » ci-dessous.</p>
-        @else
-            @if ($purchase->isImage() && ! in_array($purchase->file_mime, ['image/heic', 'image/heif'], true))
-                <a href="{{ route('purchases.file', $purchase) }}" target="_blank" rel="noopener"><img class="purchase-photo" src="{{ route('purchases.file', $purchase) }}" alt="Facture : {{ $purchase->name }}"></a>
+        <div class="card">
+            @if (! $purchase->hasFile())
+                <p class="muted" style="margin:0">Pas encore de facture. Ajoutez une photo ou le PDF avec « Modifier » ci-dessous.</p>
+            @else
+                @if ($purchase->isImage() && ! in_array($purchase->file_mime, ['image/heic', 'image/heif'], true))
+                    <a href="{{ route('purchases.file', $purchase) }}" target="_blank" rel="noopener"><img class="purchase-photo" src="{{ route('purchases.file', $purchase) }}" alt="Facture : {{ $purchase->name }}"></a>
+                @endif
+                <div class="money-actions" style="margin-top:.75rem">
+                    <a class="btn btn-secondary btn-sm" href="{{ route('purchases.file', $purchase) }}" target="_blank" rel="noopener"><x-icon name="eye" /> Ouvrir</a>
+                    <a class="btn btn-secondary btn-sm" href="{{ route('purchases.file', ['purchase' => $purchase, 'telecharger' => 1]) }}" data-share-file><x-icon name="arrow-down" /> Enregistrer / partager</a>
+                </div>
             @endif
-            <div class="money-actions" style="margin-top:.75rem">
-                <a class="btn btn-secondary btn-sm" href="{{ route('purchases.file', $purchase) }}" target="_blank" rel="noopener"><x-icon name="eye" /> Ouvrir</a>
-                <a class="btn btn-secondary btn-sm" href="{{ route('purchases.file', ['purchase' => $purchase, 'telecharger' => 1]) }}" data-share-file><x-icon name="arrow-down" /> Enregistrer / partager</a>
-            </div>
-        @endif
-    </div>
+        </div>
+    </section>
 
     <details class="card" @if ($errors->any()) open @endif>
-        <summary><strong>Modifier</strong></summary>
+        <summary><span>Modifier</span></summary>
         <form method="POST" action="{{ route('purchases.update', $purchase) }}" enctype="multipart/form-data" data-money-switch="warranty" data-busy="Enregistrement…" style="margin-top:1rem">
             @csrf
             @method('PUT')

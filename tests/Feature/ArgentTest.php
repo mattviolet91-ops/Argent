@@ -364,7 +364,7 @@ class ArgentTest extends TestCase
         ] as $url) {
             $this->get($url)->assertOk();
         }
-        $this->get(route('reports.show', $report))->assertSee('Semaine du 12 octobre au 18 octobre 2026');
+        $this->get(route('reports.show', $report))->assertSee('Semaine du 12 au 18 octobre 2026');
 
         $csv = $this->get(route('export'))->assertOk()->streamedContent();
         $this->assertStringContainsString('Essence', $csv);

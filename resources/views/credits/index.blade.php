@@ -1,14 +1,13 @@
 @extends('layouts.app', ['title' => 'Crédits'])
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Crédits</h1>
             <p>Ce qu'il reste à rembourser, la date de fin et les intérêts encore à payer, calculés à partir de votre contrat.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($active->isNotEmpty())
         <div class="grid money-mini">
@@ -21,7 +20,7 @@
                 @php $percent = $credit->percentRepaid(); @endphp
                 <li>
                     <a class="list-item" href="{{ route('credits.show', $credit) }}">
-                        <span class="tx-icon" style="background:var(--accent-strong)" aria-hidden="true"><x-icon name="loan" /></span>
+                        <span class="tx-icon" style="--c:var(--accent-strong)" aria-hidden="true"><x-icon name="loan" /></span>
                         <span class="list-main">
                             <strong>{{ $credit->name }}</strong>
                             <span class="muted small">Fin en {{ $credit->endDate()->locale('fr')->isoFormat('MMMM YYYY') }} · {{ $percent }} % remboursé</span>
@@ -35,7 +34,7 @@
     @endif
 
     <details class="card" @if ($errors->any() || $active->isEmpty()) open @endif>
-        <summary><strong>+ Ajouter un crédit</strong></summary>
+        <summary class="row-add"><x-icon name="plus-circle" /> <span>Ajouter un crédit</span></summary>
         <form method="POST" action="{{ route('credits.store') }}" style="margin-top:1rem">
             @csrf
             @include('credits._fields', ['credit' => null])
@@ -46,7 +45,7 @@
 
     @if ($done->isNotEmpty())
         <details class="card">
-            <summary><strong>Remboursés ou archivés ({{ $done->count() }})</strong></summary>
+            <summary><span>Remboursés ou archivés ({{ $done->count() }})</span></summary>
             <ul class="stat-list" style="margin-top:.5rem">
                 @foreach ($done as $credit)
                     <li><a href="{{ route('credits.show', $credit) }}">{{ $credit->name }}</a><span class="small muted">fin {{ $credit->endDate()->format('m/Y') }}</span></li>

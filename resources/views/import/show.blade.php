@@ -1,4 +1,4 @@
-@extends('layouts.app', ['title' => 'Aperçu du relevé'])
+@extends('layouts.app', ['title' => 'Aperçu du relevé', 'back' => route('import.create')])
 
 @php
     use App\Support\Money;
@@ -9,8 +9,6 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Aperçu : {{ count($rows) }} opération{{ count($rows) > 1 ? 's' : '' }}</h1>
@@ -35,14 +33,14 @@
         <div class="alert alert-info">Relevé PDF : le sens de chaque opération (sortie <strong>−</strong> ou entrée <strong>+</strong>) a été deviné. Vérifiez les montants ; « Inverser » corrige une ligne.</div>
     @endif
 
-    <div class="chips" style="margin-bottom:1rem">
+    <div class="chips">
         <span class="chip">{{ $counts['new'] ?? 0 }} nouvelle(s)</span>
         @if ($counts['similar'] ?? 0)<span class="chip">{{ $counts['similar'] }} ressemblant à un mouvement déjà noté (décochées)</span>@endif
         @if ($counts['known'] ?? 0)<span class="chip">{{ $counts['known'] }} déjà importée(s)</span>@endif
         @if ($counts['price'] ?? 0)<span class="chip">{{ $counts['price'] }} abonnement(s) à un nouveau prix</span>@endif
     </div>
 
-    <form method="POST" action="{{ route('import.store') }}" data-busy="Import…" data-import-form>
+    <form method="POST" action="{{ route('import.store') }}" class="stack" data-busy="Import…" data-import-form>
         @csrf
         <div class="card import-tools">
             <label class="check"><input type="checkbox" data-check-all checked> <span>Tout cocher</span></label>

@@ -232,7 +232,7 @@ class BankFormatsTest extends TestCase
         Carbon::setTestNow('2026-11-15 10:00');
         $this->signIn();
         $this->get(route('import.create'))->assertSee('Ajouter un compte');
-        $this->get(route('accounts.index', ['ajouter' => 1, 'retour' => 'releve']))->assertOk()->assertSee('name="retour"', false)->assertSeeInOrder(['id="ajouter"', 'open', '<summary>'], false);
+        $this->get(route('accounts.index', ['ajouter' => 1, 'retour' => 'releve']))->assertOk()->assertSee('name="retour"', false)->assertSeeInOrder(['id="ajouter"', 'open', '<summary'], false);
         $response = $this->post(route('accounts.store'), ['name' => 'Compte pro LCL', 'kind' => 'courant', 'scope' => 'pro', 'opening_balance' => '', 'opening_on' => '2026-11-15', 'retour' => 'releve']);
         $account = MoneyAccount::query()->where('name', 'Compte pro LCL')->sole();
         $response->assertRedirect(route('import.create', ['compte' => $account->id]));

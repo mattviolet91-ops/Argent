@@ -12,14 +12,13 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
             <h1>Où va l'argent</h1>
             <p>Quoi faire de votre dernière rentrée, et tout ce que vous dépensez par catégorie.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($plan)
         <section class="card income-plan" aria-labelledby="income-title">
@@ -48,11 +47,9 @@
     @endif
 
     <h2 id="depenses">Ce que vous dépensez</h2>
-    @include('_scope')
-    <div class="chips" role="group" aria-label="Période" style="margin-bottom:1rem">
-        @foreach (SpendingController::PERIODS as $key => $label)
-            <a class="chip {{ $period === $key ? 'is-active' : '' }}" href="{{ route('spending', ['periode' => $key]) }}#depenses">{{ $label }}</a>
-        @endforeach
+    <div class="filter-bar">
+        @include('_scope')
+        @include('_period', ['periods' => SpendingController::PERIODS, 'dates' => false, 'anchor' => '#depenses'])
     </div>
 
     @if ($spent['total'] === 0)
@@ -83,46 +80,50 @@
         </div>
 
         @if ($savings->isNotEmpty())
-            <div class="card">
-                <h2>Où faire des économies</h2>
-                <ul class="split-list">
-                    @foreach ($savings as $tip)
-                        <li>
-                            <x-icon name="{{ $tip['key'] === 'rising' ? 'trend' : 'bulb' }}" />
-                            <strong>{{ $tip['title'] }}</strong>
-                            <strong class="m-amt">{{ $tip['key'] === 'rising' ? '+' : '−' }}{{ Money::rounded($tip['saving']) }}</strong>
-                            @if ($tip['key'] === 'rising')
-                                <p class="small muted">{!! $m($tip['monthly']) !!} contre {!! $m($tip['usual']) !!} d'habitude à la même date. Levez le pied jusqu'à la fin du mois.</p>
-                            @else
-                                <p class="small muted">{!! $m($tip['monthly']) !!} par mois en moyenne. Avec {{ MoneySpendingService::CUT }}&nbsp;% de moins, vous gardez {!! $m($tip['saving'] * 12) !!} par an.@unless ($tip['budget']) <a href="{{ route('categories.index') }}">Fixer un budget</a>@endunless</p>
-                            @endif
-                        </li>
-                    @endforeach
-                </ul>
-                @if ($savings->where('key', 'cut')->count() > 1)
-                    <p class="small" style="margin:.75rem 0 0">En tout : <strong>{!! $m($yearly) !!} par an</strong> de plus pour votre épargne ou vos projets.</p>
-                @endif
-            </div>
+            <section class="section">
+                <div class="section-head"><h2>Où faire des économies</h2></div>
+                <div class="card">
+                    <ul class="split-list">
+                        @foreach ($savings as $tip)
+                            <li>
+                                <x-icon name="{{ $tip['key'] === 'rising' ? 'trend' : 'bulb' }}" />
+                                <strong>{{ $tip['title'] }}</strong>
+                                <strong class="m-amt">{{ $tip['key'] === 'rising' ? '+' : '−' }}{{ Money::rounded($tip['saving']) }}</strong>
+                                @if ($tip['key'] === 'rising')
+                                    <p class="small muted">{!! $m($tip['monthly']) !!} contre {!! $m($tip['usual']) !!} d'habitude à la même date. Levez le pied jusqu'à la fin du mois.</p>
+                                @else
+                                    <p class="small muted">{!! $m($tip['monthly']) !!} par mois en moyenne. Avec {{ MoneySpendingService::CUT }}&nbsp;% de moins, vous gardez {!! $m($tip['saving'] * 12) !!} par an.@unless ($tip['budget']) <a href="{{ route('categories.index') }}">Fixer un budget</a>@endunless</p>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                    @if ($savings->where('key', 'cut')->count() > 1)
+                        <p class="small" style="margin:.75rem 0 0">En tout : <strong>{!! $m($yearly) !!} par an</strong> de plus pour votre épargne ou vos projets.</p>
+                    @endif
+                </div>
+            </section>
         @endif
 
         @foreach ($spent['groups'] as $group)
-            <div class="card">
-                <div class="card-head"><h2>{{ $group['label'] }}</h2><strong><x-money-amount :value="$group['amount']" /></strong></div>
-                <p class="small muted" style="margin-top:0">{{ Str::ucfirst($group['hint']) }}</p>
-                <ul class="cat-list">
-                    @foreach ($group['rows'] as $row)
-                        <li>
-                            <span class="swatch-dot" style="background:{{ $row['color'] }}"></span>
-                            <a href="{{ route('transactions.index', $range($row)) }}">{{ $row['name'] }} <span class="small muted">{{ $row['share'] }}&nbsp;%</span></a>
-                            <strong><x-money-amount :value="$row['amount']" /></strong>
-                            <span class="cat-bar" aria-hidden="true"><span style="width:{{ max(2, (int) round($row['amount'] * 100 / $group['amount'])) }}%;background:{{ $row['color'] }}"></span></span>
-                            @if ($row['notable'])
-                                <span class="cat-note small {{ $row['change'] > 0 ? 'm-neg' : 'm-pos' }}">{{ abs($row['change']) }}&nbsp;% de {{ $row['change'] > 0 ? 'plus' : 'moins' }} que d'habitude (<span class="m-amt">{{ Money::rounded($row['usual']) }}</span>)</span>
-                            @endif
-                        </li>
-                    @endforeach
-                </ul>
-            </div>
+            <section class="section">
+                <div class="section-head"><h2>{{ $group['label'] }}</h2><strong><x-money-amount :value="$group['amount']" /></strong></div>
+                <div class="card">
+                    <p class="small muted" style="margin-top:0">{{ Str::ucfirst($group['hint']) }}</p>
+                    <ul class="cat-list">
+                        @foreach ($group['rows'] as $row)
+                            <li>
+                                <span class="swatch-dot" style="background:{{ $row['color'] }}"></span>
+                                <a href="{{ route('transactions.index', $range($row)) }}">{{ $row['name'] }} <span class="small muted">{{ $row['share'] }}&nbsp;%</span></a>
+                                <strong><x-money-amount :value="$row['amount']" /></strong>
+                                <span class="cat-bar" aria-hidden="true"><span style="width:{{ max(2, (int) round($row['amount'] * 100 / $group['amount'])) }}%;background:{{ $row['color'] }}"></span></span>
+                                @if ($row['notable'])
+                                    <span class="cat-note small {{ $row['change'] > 0 ? 'm-neg' : 'm-pos' }}">{{ abs($row['change']) }}&nbsp;% de {{ $row['change'] > 0 ? 'plus' : 'moins' }} que d'habitude (<span class="m-amt">{{ Money::rounded($row['usual']) }}</span>)</span>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            </section>
         @endforeach
 
         @if ($spent['transfers'])
@@ -131,20 +132,22 @@
     @endif
 
     @if ($history->isNotEmpty())
-        <div class="card">
-            <h2>Rentrées d'avant</h2>
-            <ul class="split-list">
-                @foreach ($history as $old)
-                    <li>
-                        <span class="swatch-dot" style="background:var(--success)"></span>
-                        <strong>{{ $old['label'] }} <span class="small muted">{{ Carbon::parse($old['on'])->format('d/m') }}</span></strong>
-                        <strong class="m-pos m-amt">+{{ Money::rounded($old['amount']) }}</strong>
-                        <p class="small muted">{!! IncomeAdvisor::sentence($old, $m) !!}</p>
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Rentrées d'avant</h2></div>
+            <div class="card">
+                <ul class="split-list">
+                    @foreach ($history as $old)
+                        <li>
+                            <span class="swatch-dot" style="background:var(--success)"></span>
+                            <strong>{{ $old['label'] }} <span class="small muted">{{ Carbon::parse($old['on'])->format('d/m') }}</span></strong>
+                            <strong class="m-pos m-amt">+{{ Money::rounded($old['amount']) }}</strong>
+                            <p class="small muted">{!! IncomeAdvisor::sentence($old, $m) !!}</p>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
     @endif
 
-    <p class="small muted" style="margin-top:1rem">Un conseil arrive par notification à chaque rentrée d'argent. <a href="{{ route('settings') }}">Régler les notifications</a></p>
+    <p class="small muted">Un conseil arrive par notification à chaque rentrée d'argent. <a href="{{ route('settings') }}">Régler les notifications</a></p>
 @endsection

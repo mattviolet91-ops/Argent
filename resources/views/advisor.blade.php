@@ -12,14 +12,13 @@
 @endphp
 
 @section('content')
-    @include('_nav')
-
     <div class="page-head">
         <div>
-            <h1>{{ auth()->user()?->name ? 'Bonjour '.\Illuminate\Support\Str::before(auth()->user()->name, ' ').',' : 'Votre conseiller' }}</h1>
+            <h1>{{ auth()->user()?->name ? 'Bonjour '.\Illuminate\Support\Str::before(auth()->user()->name, ' ') : 'Votre conseiller' }}</h1>
             <p>Un bilan de votre situation et des conseils chiffrés, comme chez un conseiller financier, calculés avec vos chiffres ({{ $report['months'] > 1 ? 'moyenne de '.$period : 'derniers mouvements' }}). Mis à jour à chaque visite.</p>
         </div>
     </div>
+    @include('_nav')
 
     @if ($question)
         <form method="POST" action="{{ route('advisor.answer') }}" class="card advisor-question" id="question">
@@ -78,7 +77,7 @@
             <p><a class="btn" href="{{ route('import.create') }}"><x-icon name="upload" /> Mettre mes relevés PDF</a></p>
         </div>
     @else
-        <div class="card advisor-score" style="margin-bottom:1rem">
+        <div class="card advisor-score">
             @php [$gradeLabel, $gradeClass] = $report['grade'] ?? ['—', 'info']; @endphp
             <div class="score-ring score-{{ $gradeClass }}" style="--p: {{ $report['score'] ?? 0 }}" role="img" aria-label="Note : {{ $report['score'] }} sur 100">
                 <span><strong>{{ $report['score'] ?? '—' }}</strong><small>/100</small></span>
@@ -100,39 +99,41 @@
         </div>
 
         @if ($pay = $report['pay'])
-            <div class="card advisor-pay">
-                <h2>Combien vous verser ce mois-ci</h2>
-                <p class="advisor-pay-amount"><span class="m-amt">{{ Money::rounded($pay['amount']) }}</span></p>
-                <p class="small">
-                    @if ($pay['short'] > 0)
-                        C'est moins que votre minimum pour vivre (<span class="m-amt">{{ Money::rounded($pay['minimum']) }}</span>) : il manque <span class="m-amt">{{ Money::rounded($pay['short']) }}</span>, à prendre sur l'épargne plutôt qu'en découvert.
-                    @elseif ($pay['on_minimum'])
-                        De quoi atteindre votre minimum pour vivre. J'entame un peu l'avance du compte pro, à refaire dès la prochaine rentrée. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
-                    @elseif ($pay['paid'] >= $pay['target'])
-                        C'est fait : vous vous êtes déjà versé <span class="m-amt">{{ Money::rounded($pay['paid']) }}</span> ce mois-ci. Laissez le reste sur le compte pro pour les mois creux.
-                    @elseif ($pay['amount'] < $pay['target'] - $pay['paid'] - 1000)
-                        Le compte pro ne permet pas plus sans entamer votre avance. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
-                    @else
-                        Votre fixe conseillé{{ $pay['paid'] > 0 ? ', moins ce que vous vous êtes déjà versé' : '' }}, même si le mois est bon : le surplus paiera les mois creux.{{ $pay['months'] >= 2 ? ' Sans nouvelle rentrée, le compte pro peut le payer '.$pay['months'].' mois.' : '' }}
-                    @endif
-                </p>
-                <details class="small">
-                    <summary>Le calcul</summary>
-                    <ul class="stat-list">
-                        <li><span>Sur les comptes pro</span><strong class="m-amt">{{ Money::rounded($pay['cash']) }}</strong></li>
-                        <li><span>À garder : {{ $pay['keep_months'] }} mois de dépenses pro{{ $pay['keep_reason'] ? ' ('.$pay['keep_reason'].')' : '' }}</span><strong class="m-amt">{{ Money::rounded(-$pay['keep']) }}</strong></li>
-                        <li><span>Disponible pour vous</span><strong class="m-amt">{{ Money::rounded($pay['available']) }}</strong></li>
-                        <li><span>Fixe conseillé (dépenses perso + 10 %)</span><strong class="m-amt">{{ Money::rounded($pay['target']) }}</strong></li>
-                        @if ($pay['minimum'] > 0)<li><span>Votre minimum pour vivre</span><strong class="m-amt">{{ Money::rounded($pay['minimum']) }}</strong></li>@endif
-                        @if ($pay['paid'] > 0)<li><span>Déjà versé ce mois-ci</span><strong class="m-amt">{{ Money::rounded($pay['paid']) }}</strong></li>@endif
-                    </ul>
-                    <p class="muted">Vos cotisations ne sont pas déduites à part : gardez de quoi les payer si une échéance approche.</p>
-                </details>
-            </div>
+            <section class="section">
+                <div class="section-head"><h2>Combien vous verser ce mois-ci</h2></div>
+                <div class="card advisor-pay">
+                    <p class="advisor-pay-amount"><span class="m-amt">{{ Money::rounded($pay['amount']) }}</span></p>
+                    <p class="small">
+                        @if ($pay['short'] > 0)
+                            C'est moins que votre minimum pour vivre (<span class="m-amt">{{ Money::rounded($pay['minimum']) }}</span>) : il manque <span class="m-amt">{{ Money::rounded($pay['short']) }}</span>, à prendre sur l'épargne plutôt qu'en découvert.
+                        @elseif ($pay['on_minimum'])
+                            De quoi atteindre votre minimum pour vivre. J'entame un peu l'avance du compte pro, à refaire dès la prochaine rentrée. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
+                        @elseif ($pay['paid'] >= $pay['target'])
+                            C'est fait : vous vous êtes déjà versé <span class="m-amt">{{ Money::rounded($pay['paid']) }}</span> ce mois-ci. Laissez le reste sur le compte pro pour les mois creux.
+                        @elseif ($pay['amount'] < $pay['target'] - $pay['paid'] - 1000)
+                            Le compte pro ne permet pas plus sans entamer votre avance. Votre fixe idéal : <span class="m-amt">{{ Money::rounded($pay['target']) }}</span>.
+                        @else
+                            Votre fixe conseillé{{ $pay['paid'] > 0 ? ', moins ce que vous vous êtes déjà versé' : '' }}, même si le mois est bon : le surplus paiera les mois creux.{{ $pay['months'] >= 2 ? ' Sans nouvelle rentrée, le compte pro peut le payer '.$pay['months'].' mois.' : '' }}
+                        @endif
+                    </p>
+                    <details class="small">
+                        <summary>Le calcul</summary>
+                        <ul class="stat-list">
+                            <li><span>Sur les comptes pro</span><strong class="m-amt">{{ Money::rounded($pay['cash']) }}</strong></li>
+                            <li><span>À garder : {{ $pay['keep_months'] }} mois de dépenses pro{{ $pay['keep_reason'] ? ' ('.$pay['keep_reason'].')' : '' }}</span><strong class="m-amt">{{ Money::rounded(-$pay['keep']) }}</strong></li>
+                            <li><span>Disponible pour vous</span><strong class="m-amt">{{ Money::rounded($pay['available']) }}</strong></li>
+                            <li><span>Fixe conseillé (dépenses perso + 10 %)</span><strong class="m-amt">{{ Money::rounded($pay['target']) }}</strong></li>
+                            @if ($pay['minimum'] > 0)<li><span>Votre minimum pour vivre</span><strong class="m-amt">{{ Money::rounded($pay['minimum']) }}</strong></li>@endif
+                            @if ($pay['paid'] > 0)<li><span>Déjà versé ce mois-ci</span><strong class="m-amt">{{ Money::rounded($pay['paid']) }}</strong></li>@endif
+                        </ul>
+                        <p class="muted">Vos cotisations ne sont pas déduites à part : gardez de quoi les payer si une échéance approche.</p>
+                    </details>
+                </div>
+            </section>
         @endif
     @endif
 
-    <div id="conseils">
+    <div id="conseils" class="stack">
     @if ($report['plan']->isNotEmpty())
         <h2 class="section-title">Votre plan d'action</h2>
         <ol class="advisor-plan">
@@ -189,57 +190,62 @@
     @endif
 
     @if ($report['enough'])
-        <h2 class="section-title">Le détail du bilan</h2>
-        <div class="card" id="chiffres">
-            <h2>Les chiffres du bilan <span class="small muted">· par mois</span></h2>
-            <ul class="stat-list">
-                <li><span>Ce qui arrive (perso)</span><strong><span class="m-amt">{{ Money::rounded($f['inflow']) }}</span></strong></li>
-                <li><span>Dépenses perso</span><strong><span class="m-amt">{{ Money::rounded($f['spend']) }}</span></strong></li>
-                <li><span>Mis de côté</span><strong class="{{ $f['saved'] >= 0 ? 'm-pos' : 'm-neg' }}"><span class="m-amt">{{ Money::rounded($f['saved'], true) }}</span></strong></li>
-                <li><span>Épargne disponible (livrets)</span><strong><span class="m-amt">{{ Money::rounded($f['liquid']) }}</span></strong></li>
-                @if ($f['credit_monthly'] > 0)
-                    <li><span>Crédits perso</span><strong><span class="m-amt">{{ Money::rounded($f['credit_monthly']) }}</span></strong></li>
+        <section class="section" id="chiffres">
+            <div class="section-head"><h2>Les chiffres du bilan <span class="small muted">· par mois</span></h2></div>
+            <div class="card">
+                <ul class="stat-list">
+                    <li><span>Ce qui arrive (perso)</span><strong><span class="m-amt">{{ Money::rounded($f['inflow']) }}</span></strong></li>
+                    <li><span>Dépenses perso</span><strong><span class="m-amt">{{ Money::rounded($f['spend']) }}</span></strong></li>
+                    <li><span>Mis de côté</span><strong class="{{ $f['saved'] >= 0 ? 'm-pos' : 'm-neg' }}"><span class="m-amt">{{ Money::rounded($f['saved'], true) }}</span></strong></li>
+                    <li><span>Épargne disponible (livrets)</span><strong><span class="m-amt">{{ Money::rounded($f['liquid']) }}</span></strong></li>
+                    @if ($f['credit_monthly'] > 0)
+                        <li><span>Crédits perso</span><strong><span class="m-amt">{{ Money::rounded($f['credit_monthly']) }}</span></strong></li>
+                    @endif
+                    @if ($f['pro_income'] > 0 || $f['pro_expense'] > 0)
+                        <li><span>Pro : encaissé / dépensé</span><strong><span class="m-amt">{{ Money::rounded($f['pro_income']) }}</span> / <span class="m-amt">{{ Money::rounded($f['pro_expense']) }}</span></strong></li>
+                    @endif
+                </ul>
+                @if ($report['exceptional']->isNotEmpty())
+                    <details class="small" style="margin-top:.5rem">
+                        <summary>{{ $report['exceptional']->count() }} opération{{ $report['exceptional']->count() > 1 ? 's' : '' }} exceptionnelle{{ $report['exceptional']->count() > 1 ? 's' : '' }} mise{{ $report['exceptional']->count() > 1 ? 's' : '' }} à part</summary>
+                        <ul class="stat-list">
+                            @foreach ($report['exceptional'] as $t)
+                                <li><span>{{ $t->label }} <span class="muted">· {{ $t->occurred_on->format('d/m') }} · <span class="m-amt">{{ Money::rounded($t->amount) }}</span></span></span>
+                                    <form method="POST" action="{{ route('advisor.count') }}">@csrf<input type="hidden" name="operation" value="{{ $t->id }}"><button class="link-btn small" type="submit">Recompter</button></form></li>
+                            @endforeach
+                        </ul>
+                    </details>
                 @endif
-                @if ($f['pro_income'] > 0 || $f['pro_expense'] > 0)
-                    <li><span>Pro : encaissé / dépensé</span><strong><span class="m-amt">{{ Money::rounded($f['pro_income']) }}</span> / <span class="m-amt">{{ Money::rounded($f['pro_expense']) }}</span></strong></li>
-                @endif
-            </ul>
-            @if ($report['exceptional']->isNotEmpty())
-                <details class="small" style="margin-top:.5rem">
-                    <summary>{{ $report['exceptional']->count() }} opération{{ $report['exceptional']->count() > 1 ? 's' : '' }} exceptionnelle{{ $report['exceptional']->count() > 1 ? 's' : '' }} mise{{ $report['exceptional']->count() > 1 ? 's' : '' }} à part</summary>
-                    <ul class="stat-list">
-                        @foreach ($report['exceptional'] as $t)
-                            <li><span>{{ $t->label }} <span class="muted">· {{ $t->occurred_on->format('d/m') }} · <span class="m-amt">{{ Money::rounded($t->amount) }}</span></span></span>
-                                <form method="POST" action="{{ route('advisor.count') }}">@csrf<input type="hidden" name="operation" value="{{ $t->id }}"><button class="link-btn small" type="submit">Recompter</button></form></li>
-                        @endforeach
-                    </ul>
-                </details>
-            @endif
-        </div>
+            </div>
+        </section>
 
-        <div class="card">
-            <h2>Votre bilan, point par point</h2>
-            <ul class="advisor-pillars">
-                @foreach ($report['pillars'] as $pillar)
-                    @php $s = $pillar['score']; @endphp
-                    <li>
-                        <div class="advisor-pillar-head"><span>{{ $pillar['label'] }}</span><strong>{{ $s === null ? '—' : $s.'/100' }}</strong></div>
-                        <div class="progress"><span style="width: {{ $s ?? 0 }}%; background: var(--{{ $s === null ? 'border' : ($s >= 80 ? 'success' : ($s >= 50 ? 'warning' : 'danger')) }})"></span></div>
-                        <span class="small muted">{{ $pillar['summary'] }}</span>
-                    </li>
-                @endforeach
-            </ul>
-        </div>
+        <section class="section">
+            <div class="section-head"><h2>Votre bilan, point par point</h2></div>
+            <div class="card">
+                <ul class="advisor-pillars">
+                    @foreach ($report['pillars'] as $pillar)
+                        @php $s = $pillar['score']; @endphp
+                        <li>
+                            <div class="advisor-pillar-head"><span>{{ $pillar['label'] }}</span><strong>{{ $s === null ? '—' : $s.'/100' }}</strong></div>
+                            <div class="progress"><span style="width: {{ $s ?? 0 }}%; background: var(--{{ $s === null ? 'border' : ($s >= 80 ? 'success' : ($s >= 50 ? 'warning' : 'danger')) }})"></span></div>
+                            <span class="small muted">{{ $pillar['summary'] }}</span>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </section>
     @endif
 
     @if ($report['profile']['answered'])
-        <div class="card advisor-profile-card">
-            <div class="card-head"><h2>Ce que je sais de vous</h2><a class="small" href="{{ route('advisor.profile') }}">Modifier</a></div>
-            <div class="chips">
-                @foreach ($report['profile']['summary'] as $line)<span class="chip">{!! $line !!}</span>@endforeach
+        <section class="section">
+            <div class="section-head"><h2>Ce que je sais de vous</h2><a class="small" href="{{ route('advisor.profile') }}">Modifier</a></div>
+            <div class="card advisor-profile-card">
+                <div class="chips">
+                    @foreach ($report['profile']['summary'] as $line)<span class="chip">{!! $line !!}</span>@endforeach
+                </div>
+                @if ($report['profile']['progress'] < 100)<p class="small muted" style="margin:.75rem 0 0">Je connais {{ $report['profile']['progress'] }} % de votre situation. <a href="{{ route('advisor.profile') }}">Compléter</a></p>@endif
             </div>
-            @if ($report['profile']['progress'] < 100)<p class="small muted" style="margin:.75rem 0 0">Je connais {{ $report['profile']['progress'] }} % de votre situation. <a href="{{ route('advisor.profile') }}">Compléter</a></p>@endif
-        </div>
+        </section>
     @endif
 
     <p class="money-note">Ces conseils sont calculés par l'app avec vos chiffres, selon les règles qu'utilisent les conseillers (épargne de précaution, taux d'épargne, endettement…). Ils ne remplacent pas un conseiller agréé pour choisir un placement. Une question précise sur un achat ? <a href="{{ route('afford') }}">Puis-je me le permettre ?</a></p>
