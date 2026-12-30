@@ -115,6 +115,11 @@ final class CsvStatement
             }
         }
 
+        // Signe des centimes, colonne par colonne (« 9.690 » : 9,69 € si tous les montants ont 3 décimales).
+        $column = fn (string $name) => $columns[$name] === null ? [] : array_map(fn ($cells) => $cell($cells, $columns[$name]), $body);
+        $marks = ['amount' => self::decimalMark($column('amount')), 'fee' => self::decimalMark($column('fee'))];
+        $marks['debit'] = $marks['credit'] = self::decimalMark([...$column('debit'), ...$column('credit')]);
+
         $rows = [];
         $signed = false;
         foreach ($body as $cells) {
@@ -124,7 +129,7 @@ final class CsvStatement
             }
             if ($columns['amount'] !== null) {
                 $raw = $cell($cells, $columns['amount']);
-                $amount = self::amount($raw);
+                $amount = self::amount($raw, $marks['amount']);
                 $signed = $signed || ($amount !== null && ($amount < 0 || str_contains($raw, '+')));
                 if ($amount !== null && $columns['sense'] !== null) {
                     $sense = self::sense($cell($cells, $columns['sense']));
@@ -133,16 +138,20 @@ final class CsvStatement
                 }
                 // Frais comptés à part (Revolut) : ils sortent aussi du compte.
                 if ($amount !== null && $columns['fee'] !== null && $columns['state'] !== null) {
-                    $amount -= abs((int) self::amount($cell($cells, $columns['fee'])));
+                    $amount -= abs((int) self::amount($cell($cells, $columns['fee']), $marks['fee'] ?? $marks['amount']));
                 }
             } else {
-                $amount = abs((int) self::amount($cell($cells, $columns['credit']))) - abs((int) self::amount($cell($cells, $columns['debit'])));
+                $amount = abs((int) self::amount($cell($cells, $columns['credit']), $marks['credit'])) - abs((int) self::amount($cell($cells, $columns['debit']), $marks['debit']));
                 $signed = true;
             }
             if (! $amount) {
                 continue;
             }
             $label = Str::squish(collect($columns['labels'])->map(fn ($i) => $cells[$i] ?? '')->filter()->unique()->implode(' · '));
+            // Montant répété au bout du libellé (« AUCHAN, -9.69 EUR ») : retiré.
+            if (preg_match('/^(.*\p{L}.*?)[\s,;·\-]+([+\-−]?\s?\d{1,3}(?:[ .,]?\d{3})*[.,]\d{2})\s?(?:EUR|€)$/u', $label, $m) && abs((int) self::amount($m[2])) === abs($amount)) {
+                $label = trim($m[1]);
+            }
             // Ligne de solde, pas une opération.
             if (preg_match('/^(ancien |nouveau )?solde\b/i', $label)) {
                 continue;
@@ -341,7 +350,11 @@ final class CsvStatement
     private function pickAmounts(array $candidates, array $rows): array
     {
         $none = ['amount' => null, 'debit' => null, 'credit' => null];
-        $value = fn (array $cells, int $i) => (int) self::amount($cells[$i] ?? '');
+        $marks = [];
+        foreach ($candidates as $i) {
+            $marks[$i] = self::decimalMark(array_map(fn ($cells) => $cells[$i] ?? '', $rows));
+        }
+        $value = fn (array $cells, int $i) => (int) self::amount($cells[$i] ?? '', $marks[$i]);
         foreach ($candidates as $k => $a) {
             foreach (array_slice($candidates, $k + 1) as $b) {
                 $either = array_filter($rows, fn ($cells) => ($value($cells, $a) !== 0) !== ($value($cells, $b) !== 0));
@@ -418,8 +431,52 @@ final class CsvStatement
         return $year >= 1990 && $year <= (int) date('Y') + 2 && checkdate((int) $month, (int) $day, $year) ? sprintf('%04d-%02d-%02d', $year, $month, $day) : null;
     }
 
-    /** « -1 234,56 », « 1.234,56 », « €1,200.00 », « (45,20) », « 45,20- » → centimes. */
-    public static function amount(string $value): ?int
+    /**
+     * Le signe des centimes dans une colonne : « , » ou « . ». Sert aux montants à 3 décimales
+     * (« 9.690 »), qui ressemblent à des milliers. null : la colonne ne le dit pas.
+     *
+     * @param  list<string>  $cells
+     */
+    public static function decimalMark(array $cells): ?string
+    {
+        $filled = 0;
+        $three = [',' => 0, '.' => 0];
+        $proof = null;
+        foreach ($cells as $cell) {
+            if (self::amount($cell) === null || ! preg_match('/\d[\d.,\s\x{00A0}\x{202F}\'’]*/u', $cell, $m)) {
+                continue;
+            }
+            $number = rtrim($m[0], " .,'’\u{A0}\u{202F}");
+            $filled++;
+            if (! preg_match('/([.,])(\d+)$/', $number, $end)) {
+                continue;
+            }
+            $other = $end[1] === ',' ? '.' : ',';
+            $once = substr_count($number, $end[1]) === 1;
+            // « 1,234.560 », « 45.20 », « 0.500 », « 1234.560 » : sans doute possible.
+            if ($once && (str_contains($number, $other) || strlen($end[2]) !== 3 || preg_match('/^(0|\d{4,})[.,]/', $number))) {
+                $proof ??= $end[1];
+            }
+            $three[$end[1]] += $once && strlen($end[2]) === 3 ? 1 : 0;
+        }
+        if ($proof !== null) {
+            return $proof;
+        }
+        // Tous écrits avec 3 chiffres après le signe : des décimales, pas que des milliers ronds.
+        foreach ($three as $mark => $count) {
+            if ($count >= 2 && $count === $filled) {
+                return $mark;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * « -1 234,56 », « 1.234,56 », « €1,200.00 », « (45,20) », « 45,20- » → centimes.
+     * $mark : le signe des centimes, s'il est connu (decimalMark).
+     */
+    public static function amount(string $value, ?string $mark = null): ?int
     {
         $value = str_replace(['−', '–', '﹣'], '-', $value);
         $value = preg_replace('/(EUR(OS?)?|€|¤|[\s\x{00A0}\x{202F}\x{2009}\'’])/iu', '', $value) ?? '';
@@ -432,7 +489,8 @@ final class CsvStatement
         [$sign, $number] = [$m[1], $m[2]];
         // Le dernier séparateur est celui des centimes, sauf « 1.200 » ou « 1,200,000 » (milliers).
         $cut = max((int) strrpos($number, ','), (int) strrpos($number, '.'));
-        if (preg_match('/^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/', $number) || ! preg_match('/[.,]/', $number)) {
+        $thousands = (bool) preg_match('/^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/', $number);
+        if (! preg_match('/[.,]/', $number) || ($thousands && ($mark === null || substr_count($number, $mark) !== 1))) {
             [$units, $decimals] = [preg_replace('/\D/', '', $number), ''];
         } else {
             [$units, $decimals] = [preg_replace('/\D/', '', substr($number, 0, $cut)), substr($number, $cut + 1)];

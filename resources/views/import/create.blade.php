@@ -54,6 +54,27 @@
         @endif
     </form>
 
+    @error('undo')<div class="alert alert-danger">{{ $message }}</div>@enderror
+    @if ($batches->isNotEmpty())
+        <div class="card">
+            <h2>Derniers imports</h2>
+            <ul class="list import-batches">
+                @foreach ($batches as $batch)
+                    <li class="list-item">
+                        <span class="list-main"><strong>{{ $batch['account'] }}</strong>
+                            <span class="muted small">{{ $batch['at']->format('d/m à H:i') }} · {{ count($batch['ids']) }} opération{{ count($batch['ids']) > 1 ? 's' : '' }}</span>
+                            <span class="small"><x-money-amount :value="$batch['in']" /> · <x-money-amount :value="$batch['out']" /></span></span>
+                        <form method="POST" action="{{ route('import.undo') }}" data-confirm="Annuler cet import ? Ses {{ count($batch['ids']) }} opérations seront retirées de l'app, avec leurs justificatifs.">
+                            @csrf @method('DELETE')
+                            <input type="hidden" name="import" value="{{ $batch['id'] }}">
+                            <button class="btn btn-sm btn-secondary" type="submit">Annuler</button>
+                        </form>
+                    </li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     <div class="card">
         <h2>Où trouver le fichier ?</h2>
         <ol class="howto-list">

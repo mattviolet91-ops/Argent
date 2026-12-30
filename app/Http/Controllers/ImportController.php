@@ -16,6 +16,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -38,7 +39,66 @@ class ImportController extends Controller
 
     public function create(): View
     {
-        return view('import.create', ['accountOptions' => $this->accountOptions()]);
+        return view('import.create', ['accountOptions' => $this->accountOptions(), 'batches' => $this->batches()->take(5)]);
+    }
+
+    /** Annule un import : ses opérations sont retirées (le relevé pourra être importé à nouveau). */
+    public function undo(Request $request): RedirectResponse
+    {
+        $batch = $this->batches()->firstWhere('id', $request->integer('import'));
+        if ($batch === null) {
+            return redirect()->route('import.create')->withErrors(['undo' => 'Cet import n\'existe plus.']);
+        }
+        DB::transaction(function () use ($batch) {
+            foreach (MoneyTransaction::query()->whereIn('id', $batch['ids'])->get() as $transaction) {
+                // Virement entre deux comptes : l'autre ligne redevient une opération ordinaire.
+                if ($transaction->transfer_key !== null) {
+                    MoneyTransaction::query()->where('transfer_key', $transaction->transfer_key)->whereNotIn('id', $batch['ids'])->get()
+                        ->each(fn (MoneyTransaction $peer) => $peer->update(['transfer_key' => null, 'kind' => MoneyTransaction::kindFor($peer->amount)]));
+                }
+                $transaction->delete();
+            }
+            // Solde de départ calé pendant cet import : remis comme avant.
+            $before = (array) app(Settings::class)->get('imports.openings', []);
+            if ($opening = $before[$batch['id']] ?? null) {
+                $account = MoneyAccount::query()->find($batch['account_id']);
+                if ($account && $account->opening_balance === $opening['set']) {
+                    $account->update(['opening_balance' => $opening['balance'], 'opening_on' => $opening['on']]);
+                }
+                app(Settings::class)->set(['imports.openings' => array_diff_key($before, [$batch['id'] => 1])]);
+            }
+        });
+        app(MoneyAlertService::class)->check();
+        ActivityLogger::log('argent.import', 'Import annulé dans l\'app Argent ('.count($batch['ids']).' opération(s))');
+
+        return redirect()->route('import.create', ['compte' => $batch['account_id']])
+            ->with('status', 'Import annulé : '.count($batch['ids']).' opération'.(count($batch['ids']) > 1 ? 's retirées' : ' retirée').'.');
+    }
+
+    /**
+     * Les imports des 60 derniers jours, le plus récent d'abord : opérations d'un même compte
+     * enregistrées en même temps.
+     *
+     * @return Collection<int, array{id: int, ids: list<int>, account_id: int, account: string, at: Carbon, in: int, out: int}>
+     */
+    private function batches(): Collection
+    {
+        $batches = [];
+        $rows = MoneyTransaction::query()->where('source', 'import')->where('created_at', '>=', now()->subDays(60))
+            ->orderBy('id')->get(['id', 'account_id', 'amount', 'created_at']);
+        foreach ($rows as $row) {
+            $last = array_key_last($batches);
+            if ($last === null || $batches[$last]['account_id'] !== $row->account_id || abs($batches[$last]['at']->diffInSeconds($row->created_at)) > 5) {
+                $batches[] = ['id' => $row->id, 'ids' => [], 'account_id' => $row->account_id, 'at' => $row->created_at, 'in' => 0, 'out' => 0];
+                $last = array_key_last($batches);
+            }
+            $batches[$last]['ids'][] = $row->id;
+            $batches[$last]['at'] = $row->created_at;
+            $batches[$last][$row->amount > 0 ? 'in' : 'out'] += $row->amount;
+        }
+        $names = MoneyAccount::query()->pluck('name', 'id');
+
+        return collect($batches)->reverse()->values()->map(fn ($batch) => $batch + ['account' => $names[$batch['account_id']] ?? '']);
     }
 
     public function preview(Request $request): RedirectResponse
@@ -201,7 +261,8 @@ class ImportController extends Controller
         $created = 0;
         $tagged = 0;
         $changes = [];
-        DB::transaction(function () use ($rows, $selected, $chosen, $scopes, $flips, $tags, $categories, $account, &$created, &$tagged, &$changes) {
+        $first = null;
+        DB::transaction(function () use ($rows, $selected, $chosen, $scopes, $flips, $tags, $categories, $account, &$created, &$tagged, &$changes, &$first) {
             foreach ($selected as $index) {
                 $row = $rows[$index] ?? null;
                 if (! $row || $row['status'] === 'known') {
@@ -231,6 +292,7 @@ class ImportController extends Controller
                     'recurring_id' => $row['status'] === 'price' ? $row['recurring_id'] : null,
                     'scope' => $explicit ? $scope : null,
                 ]);
+                $first ??= $transaction->id;
                 if ($explicit) {
                     $this->importer->learnScope($row['label'], $scope);
                 }
@@ -257,11 +319,16 @@ class ImportController extends Controller
         });
         // Solde de l'app calé sur celui de la banque, si demandé.
         $aligned = $bank !== null && ($bank['start'] || $account->balance($bank['on']) !== $bank['amount']);
+        $opening = ['balance' => $account->opening_balance, 'on' => $account->opening_on->toDateString()];
         if ($aligned && $bank['start']) {
             // Compte tout neuf : son solde part de celui du relevé.
             $account->update(['opening_balance' => $bank['amount'], 'opening_on' => $bank['on']->copy()->addDay()]);
         } elseif ($aligned) {
             $account->update(['opening_balance' => $account->opening_balance + $bank['amount'] - $account->balance($bank['on'])]);
+        }
+        if ($aligned && $first !== null) {
+            $settings = app(Settings::class);
+            $settings->set(['imports.openings' => array_slice([$first => $opening + ['set' => $account->opening_balance]] + (array) $settings->get('imports.openings', []), 0, 10, true)]);
         }
         $this->forget($request);
         if ($changes !== []) {

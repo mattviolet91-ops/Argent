@@ -134,6 +134,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/releve/apercu', [Controllers\ImportController::class, 'preview'])->middleware('throttle:20,1')->name('import.preview');
         Route::get('/releve/apercu', [Controllers\ImportController::class, 'show'])->name('import.show');
         Route::post('/releve', [Controllers\ImportController::class, 'store'])->name('import.store');
+        Route::delete('/releve', [Controllers\ImportController::class, 'undo'])->name('import.undo');
 
         Route::get('/bilans', [Controllers\ReportController::class, 'index'])->name('reports.index');
         Route::get('/bilans/pdf', [Controllers\ReportController::class, 'pdf'])->middleware('throttle:20,1')->name('reports.pdf');

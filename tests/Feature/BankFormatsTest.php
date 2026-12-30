@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\MoneyAccount;
+use App\Models\MoneyTransaction;
 use App\Models\User;
 use App\Services\MoneyImportService;
 use App\Services\PushService;
@@ -75,6 +76,51 @@ class BankFormatsTest extends TestCase
         // Date américaine, montant et solde sans titres.
         $this->assertSame(['2026-10-25', -1250], array_values(array_intersect_key($read("Date,Description,Amount\n10/25/2026,Coffee,-12.50\n")[0], ['date' => 1, 'amount' => 1])));
         $this->assertSame([-1000, 5000, -700], array_column($read("01/10/2026;CB LIDL;-10,00;90,00\n02/10/2026;VIR MARTIN;50,00;140,00\n03/10/2026;CB TOTAL;-7,00;133,00\n"), 'amount'));
+    }
+
+    public function test_amounts_with_three_decimals_are_not_thousands(): void
+    {
+        $read = fn (string $csv) => array_column(app(MoneyImportService::class)->parse($csv), 'amount');
+        // Comme l'export qui a posé problème : « -9.690 » = 9,69 €, le montant répété dans le libellé.
+        $csv = "Date,Description,Amount,Currency\n02/11/2026,\"*6501, AUCHAN 1093M MARCOUSSIS FRA, -9.69 EUR\",-9.690,EUR\n04/11/2026,\"MATTS COUVERTURE - 000071 / Payment on TID 80111029, 403.10 EUR\",403.100,EUR\n04/11/2026,\"MATTS COUVERTURE - 000071 / Fee, -6.86 EUR\",-6.860,EUR\n";
+        $this->assertSame([-969, 40310, -686], $read($csv));
+        $this->assertSame(['*6501, AUCHAN 1093M MARCOUSSIS FRA', 'MATTS COUVERTURE - 000071 / Payment on TID 80111029', 'MATTS COUVERTURE - 000071 / Fee'], array_column(app(MoneyImportService::class)->parse($csv), 'label'));
+        // Avec de gros montants, dans tous les styles.
+        $this->assertSame([-969, 123456, 250000], $read("Date;Libellé;Montant\n02/11/2026;CB A;-9.690\n03/11/2026;VIR B;1,234.560\n04/11/2026;VIR C;2500.000\n"));
+        $this->assertSame([-969, 123456], $read("Date;Libellé;Montant\n02/11/2026;CB A;-9,690\n03/11/2026;VIR B;1 234,560\n"));
+        $this->assertSame([-969, 40310], $read("Date;Libellé;Débit;Crédit\n02/11/2026;CB A;9.690;\n03/11/2026;VIR B;;403.100\n"));
+        // De vrais milliers restent des milliers.
+        $this->assertSame([-4520, 120000], $read("Date;Libellé;Montant\n02/11/2026;CB A;-45,20\n03/11/2026;VIR B;1.200\n"));
+        $this->assertSame([-4500, 120000], $read("Date;Libellé;Montant\n02/11/2026;CB A;-45\n03/11/2026;VIR B;1.200\n"));
+        $this->assertSame([-4520, 120000], $read("Date;Libellé;Montant\n02/11/2026;CB A;-45.20\n03/11/2026;VIR B;1,200\n"));
+    }
+
+    public function test_an_import_can_be_undone(): void
+    {
+        Carbon::setTestNow('2026-11-15 10:00');
+        $this->signIn();
+        $account = MoneyAccount::query()->where('scope', 'perso')->firstOrFail();
+        $account->update(['opening_on' => '2026-10-01', 'opening_balance' => 50000]);
+        $pdf = $this->pdf([['', 'Ancien solde au 30/09/2026', '', '1 000,00'], ['05/10', 'CB LIDL', '', '-50,00'], ['07/10', 'VIR MARTIN', '', '+700,00'], ['', 'Nouveau solde au 31/10/2026', '', '1 650,00']]);
+        $import = function (string $name, string $content, array $more = []) use ($account) {
+            $this->post(route('import.preview'), ['account_id' => $account->id, 'files' => [UploadedFile::fake()->createWithContent($name, $content)]])->assertRedirect(route('import.show'));
+            $this->post(route('import.store'), ['import' => [1, 1]] + $more)->assertSessionHas('status');
+        };
+        $import('a.csv', "Date;Libellé;Montant\n02/10/2026;CB BRICO;-10,00\n");
+        Carbon::setTestNow('2026-11-15 10:05');
+        $import('b.pdf', $pdf, ['align' => '1']);
+        $this->assertSame(3, MoneyTransaction::query()->where('source', 'import')->count());
+        $this->assertNotSame(50000, $account->fresh()->opening_balance);
+
+        $batches = $this->get(route('import.create'))->assertSee('Derniers imports')->assertSee('2 opérations')->viewData('batches');
+        $this->assertSame([2, 1], $batches->map(fn ($b) => count($b['ids']))->all());
+        $this->delete(route('import.undo'), ['import' => $batches[0]['id']])->assertSessionHas('status', 'Import annulé : 2 opérations retirées.');
+        $this->assertSame(['CB BRICO'], MoneyTransaction::query()->where('source', 'import')->pluck('label')->all());
+        $this->assertSame([50000, '2026-10-01'], [$account->fresh()->opening_balance, $account->fresh()->opening_on->toDateString()]);
+        $this->delete(route('import.undo'), ['import' => $batches[0]['id']])->assertSessionHasErrors('undo');
+        // Le même relevé peut être importé à nouveau.
+        $import('b.pdf', $pdf);
+        $this->assertSame(3, MoneyTransaction::query()->where('source', 'import')->count());
     }
 
     /** Relevés PDF, une mise en page par banque : [lignes de cellules]. */

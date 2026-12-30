@@ -26,6 +26,8 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   CSV de n'importe quelle banque : séparateur, encodage, lignes d'avant le tableau,
   libellés sur plusieurs lignes ; colonnes reconnues à leur titre ou à leur contenu.
   PDF écrits lettre par lettre et relevés en anglais (« 1,234.56 EUR ») lus aussi.
+  Montants à 3 décimales (« 9.690 ») distingués des milliers. Un import peut être annulé
+  d'un coup (« Derniers imports »).
   Compte ajouté depuis la page du relevé ; un compte neuf peut partir du solde du relevé.
   Contrôle au centime avec les soldes du relevé (ancien + opérations = nouveau, ou solde
   de chaque ligne) : sens corrigé, écart signalé, solde du compte calable sur la banque.
