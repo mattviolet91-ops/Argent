@@ -109,6 +109,63 @@ class BankFormatsTest extends TestCase
         $this->assertEqualsCanonicalizing(array_column($ops, 2), array_column(app(MoneyImportService::class)->parse($this->pdf($grouped)), 'amount'));
     }
 
+    /** Relevé en anglais dont chaque lettre est posée une à une sur la page (« 1,234.56 EUR »), avec ou sans les espaces. */
+    public function test_english_statement_written_letter_by_letter(): void
+    {
+        Carbon::setTestNow('2026-11-15 10:00');
+        $ops = [['05', 'Card payment CARREFOUR MARKET', -4520], ['07', 'Incoming transfer MARTIN', 120000], ['08', 'Direct debit EDF', -8990], ['20', 'Incoming transfer DURAND', 45000]];
+        $money = fn (int $cents) => ($cents < 0 ? '-' : '').number_format(abs($cents) / 100, 2, '.', ',').' EUR';
+        foreach (['d M Y', 'd/m/Y H:i', 'Y-m-d', 'M j, Y', 'j F Y'] as $format) {
+            foreach ([true, false] as $spaces) {
+                $balance = 181244;
+                $rows = [
+                    [[40, 'Example Payments Limited, company number 12345678, London, SE12QG']],
+                    [[40, 'Opening balance:'], [200, $money($balance)]],
+                    [[40, 'Closing balance:'], [200, $money($balance + array_sum(array_column($ops, 2)))]],
+                    [[40, 'IBAN:'], [200, 'IE12 ABCD 9903 6510 1234 56']],
+                    [[40, 'Date'], [150, 'Description'], [360, 'Amount'], [470, 'Balance']],
+                ];
+                foreach ($ops as [$day, $label, $cents]) {
+                    $balance += $cents;
+                    $rows[] = [[40, Carbon::parse('2026-10-'.$day.' 14:32')->format($format)], [150, $label], [360, $money($cents)], [470, $money($balance)]];
+                }
+                $service = app(MoneyImportService::class);
+                $read = $service->parse($this->letters($rows, $spaces));
+                $name = $format.($spaces ? '' : ' sans espaces');
+                $this->assertSame(array_map(fn ($op) => ['2026-10-'.$op[0], $op[1], $op[2]], $ops), array_map(fn ($r) => [$r['date'], $r['label'], $r['amount']], $read), $name);
+                $this->assertSame('ok', $service->pdfCheck['status'] ?? null, $name);
+            }
+        }
+    }
+
+    /** PDF minimal : une commande d'écriture par lettre, avec les largeurs de Helvetica. */
+    private function letters(array $rows, bool $spaces): string
+    {
+        $width = fn (string $c) => (['i' => 222, 'j' => 222, 'l' => 222, ' ' => 278, 't' => 278, 'f' => 278, 'I' => 278, ',' => 278, '.' => 278, ':' => 278, '/' => 278, '-' => 333, 'r' => 333, 'c' => 500, 'k' => 500, 's' => 500, 'v' => 500, 'x' => 500, 'y' => 500, 'z' => 500, 'J' => 500, 'F' => 611, 'T' => 611, 'Z' => 611, 'L' => 556, 'm' => 833, 'M' => 833, 'w' => 722, 'O' => 778, 'Q' => 778, 'G' => 778][$c]
+            ?? (preg_match('/[ABEKPSVXY]/', $c) ? 667 : (preg_match('/[CDHNRUW]/', $c) ? 722 : 556))) * 0.009;
+        $stream = "BT\n/F1 9 Tf\n";
+        foreach ($rows as $n => $cells) {
+            foreach ($cells as [$x, $text]) {
+                foreach (str_split($text) as $char) {
+                    $stream .= $char === ' ' && ! $spaces ? '' : sprintf("1 0 0 1 %.3F %d Tm (%s) Tj\n", $x, 780 - 18 * $n, $char);
+                    $x += $width($char);
+                }
+            }
+        }
+        $stream .= 'ET';
+        $objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+            '<< /Length '.strlen($stream)." >>\nstream\n".$stream."\nendstream", '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+        $pdf = "%PDF-1.4\n";
+        $offsets = '';
+        foreach ($objects as $i => $object) {
+            $offsets .= sprintf("%010d 00000 n \n", strlen($pdf));
+            $pdf .= ($i + 1)." 0 obj\n".$object."\nendobj\n";
+        }
+
+        return $pdf."xref\n0 6\n0000000000 65535 f \n".$offsets."trailer << /Size 6 /Root 1 0 R >>\nstartxref\n".strlen($pdf)."\n%%EOF";
+    }
+
     public function test_an_unread_csv_is_explained_without_its_data(): void
     {
         $this->signIn();

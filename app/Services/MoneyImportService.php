@@ -278,10 +278,10 @@ class MoneyImportService
     }
 
     /** Lignes d'un relevé qui ne sont pas des opérations. */
-    private const PDF_SKIP = '/^\s*(ancien |nouveau )?solde\b|^\s*(total|totaux|sous[- ]total)\s*(des|du|de|operations|mouvements|debits?|credits?|periode|mensuel|:|$)|^\s*(report|a reporter|reporte)\b|\bsolde (crediteur|debiteur|au|precedent|en votre faveur|initial|final)\b|\btotal des (operations|mouvements)\b/';
+    private const PDF_SKIP = '/^\s*(ancien |nouveau )?solde\b|^\s*(total|totaux|sous[- ]total)\s*(des|du|de|operations|mouvements|debits?|credits?|periode|mensuel|:|$)|^\s*(report|a reporter|reporte)\b|\bsolde (crediteur|debiteur|au|precedent|en votre faveur|initial|final)\b|\btotal des (operations|mouvements)\b|^\s*(opening|closing|starting|ending|previous|current|available|final) balance\b|^\s*balance\b|\bbalance (brought|carried) forward\b/';
 
-    /** Mois en lettres (« 5 oct. », « 05 OCTOBRE 2026 »). */
-    private const MONTH_PATTERN = '(janv?|f[ée]vr?|mars?|avr|mai|juin|juil|ao[uû]t?|sept?|oct|nov|d[ée]c)[a-zéû]*\.?';
+    /** Mois en lettres, français ou anglais (« 5 oct. », « 05 OCTOBRE 2026 », « 5 Aug 2026 ») ; pas le début d'un nom (« 12 MARTIN »). */
+    private const MONTH_PATTERN = '(janvier|january|janv|jan|f[ée]vrier|february|f[ée]vr|f[ée]v|feb|mars|march|mar|avril|april|avr|apr|mai|may|juin|june|jun|juillet|juil|july|jul|ao[uû]t|august|aou|aug|septembre|september|sept|sep|octobre|october|oct|novembre|november|nov|d[ée]cembre|december|d[ée]c)(?!\p{L})\.?';
 
     /**
      * Pourquoi le dernier relevé PDF n'a rien donné : password (mot de passe à l'ouverture),
@@ -347,6 +347,8 @@ class MoneyImportService
         $pieces = 0;
         foreach ($pages as $pageIndex => $page) {
             $rows = [];
+            $pieces0 = $pieces;
+            $singles = 0;
             // Texte de la page, et des blocs qu'elle affiche (certains relevés y mettent tout le tableau).
             $data = [];
             foreach ([$page, ...$this->pdfFormPages($page)] as $source) {
@@ -358,10 +360,12 @@ class MoneyImportService
             }
             foreach ($data as $item) {
                 $value = trim(preg_replace('/[ \t\r\n]+/', ' ', (string) ($item[1] ?? '')) ?? '');
-                if ($value === '') {
+                $blank = $value === '';
+                if ($blank && (string) ($item[1] ?? '') === '') {
                     continue;
                 }
-                $pieces++;
+                $pieces += $blank ? 0 : 1;
+                $singles += ! $blank && mb_strlen($value) === 1 ? 1 : 0;
                 $y = (float) $item[0][5];
                 $key = null;
                 foreach (array_keys($rows) as $existing) {
@@ -373,12 +377,24 @@ class MoneyImportService
                 $key ??= (string) $y;
                 $size = abs((float) ($item[3] ?? 0)) * max(abs((float) $item[0][0]), abs((float) $item[0][1]));
                 $rows[$key][] = [(float) $item[0][4], $value, $size, (string) $item[1]];
-                $text .= ' '.$value;
             }
             uksort($rows, fn ($a, $b) => (float) $b <=> (float) $a);
-            foreach ($rows as $y => $items) {
+            // Page écrite lettre par lettre : les mots sont reformés d'après les écarts.
+            $glyphs = $singles >= 0.6 * max(1, $pieces - $pieces0);
+            foreach ($rows as &$items) {
                 usort($items, fn ($a, $b) => $a[0] <=> $b[0]);
-                $lines[] = ['y' => (float) $y, 'page' => $pageIndex, 'items' => $this->splitPdfItems($this->mergePdfGlyphs($this->joinPdfWords($items)))];
+            }
+            unset($items);
+            $widths = $glyphs ? $this->pdfGlyphWidths($rows) : [];
+            foreach ($rows as $y => $items) {
+                if (! $glyphs) {
+                    $items = array_values(array_filter($items, fn ($item) => $item[1] !== ''));
+                }
+                $items = $glyphs ? $this->mergePdfGlyphs($items, $widths) : $this->joinPdfWords($items);
+                if ($items !== []) {
+                    $lines[] = ['y' => (float) $y, 'page' => $pageIndex, 'items' => $this->splitPdfItems($items)];
+                    $text .= ' '.implode(' ', array_column($items, 1));
+                }
             }
         }
         // Texte entier (il comprend aussi les blocs que la lecture ligne par ligne ne voit pas).
@@ -473,7 +489,7 @@ class MoneyImportService
      */
     private function pdfVerify(array $rows, array $lines, Carbon $endDate): array
     {
-        $done = fn (array $rows) => array_map(fn ($r) => array_diff_key($r, ['sure' => 1, 'balance' => 1]), $rows);
+        $done = fn (array $rows) => array_map(fn ($r) => array_diff_key($r, ['sure' => 1, 'balance' => 1, 'extra' => 1]), $rows);
         if ($rows === []) {
             return [];
         }
@@ -528,7 +544,9 @@ class MoneyImportService
                     continue;
                 }
                 $move = $rows[$i]['balance'] - $previous;
-                if (abs($move) !== abs($rows[$i]['amount'])) {
+                // Frais prélevés en plus (« −100,00 | 1,50 | solde ») : compris dans l'opération.
+                $extra = $rows[$i]['extra'] ?? 0;
+                if (abs($move) !== abs($rows[$i]['amount']) && ($extra === 0 || abs(abs($move) - abs($rows[$i]['amount'])) !== $extra)) {
                     continue 2;
                 }
                 $signed[$i] = ['amount' => $move, 'sure' => true, 'guessed' => false] + $rows[$i];
@@ -553,13 +571,13 @@ class MoneyImportService
         $columns = null;
         foreach ($lines as $line) {
             $index = $this->pdfAmountIndex($line['items'], 0);
-            if ($index === null) {
+            if ($index === null || $this->takePdfDate($line['items']) !== null) {
                 $columns = $this->pdfColumns($line['items']) ?? $columns;
 
                 continue;
             }
             $text = Str::of(implode(' ', array_column($line['items'], 1)))->ascii()->lower()->value();
-            if (! preg_match('/\bsolde\b/', $text) || preg_match('/\b(moyen|autoris|franc|decouvert)/', $text)) {
+            if (! preg_match('/\b(solde|balance)\b/', $text) || preg_match('/\b(moyen|autoris|franc|decouvert|average|available|disponible)/', $text)) {
                 continue;
             }
             $item = $line['items'][$index];
@@ -586,8 +604,8 @@ class MoneyImportService
             return [null, null];
         }
         $all = collect($balances);
-        $open = $all->first(fn ($b) => preg_match('/ancien|precedent|initial|anterieur|debut/', $b['text']));
-        $close = $all->last(fn ($b) => preg_match('/nouveau|final|\bfin\b/', $b['text']));
+        $open = $all->first(fn ($b) => preg_match('/ancien|precedent|initial|anterieur|debut|ouverture|opening|starting|previous|brought/', $b['text']));
+        $close = $all->last(fn ($b) => preg_match('/nouveau|final|\bfin\b|cloture|closing|ending|carried/', $b['text']));
         $dated = $all->whereNotNull('on')->sortBy('on');
         if ($dated->pluck('on')->unique()->count() > 1) {
             $open ??= $dated->first();
@@ -691,7 +709,7 @@ class MoneyImportService
                         continue;
                     }
                     // Morceau de libellé sur sa propre ligne : rattaché ensuite à l'opération la plus proche.
-                    if (! preg_match(self::PDF_SKIP, $plain) && ! preg_match('/^(date de valeur|value date|valeur)\b/', $plain)) {
+                    if (! preg_match(self::PDF_SKIP, $plain) && ! preg_match('/^(date de valeur|value date|valeur)\b|^\d{1,2}[:h]\d{2}(:\d{2})?$/', $plain)) {
                         $orphans[] = ['y' => $line['y'], 'x' => $items[0][0], 'page' => $line['page'], 'text' => implode(' ', array_column($items, 1))];
                     }
                 }
@@ -707,6 +725,11 @@ class MoneyImportService
             $amountIndex = $this->pdfAmountIndex($items, 0);
             if ($amountIndex === null) {
                 continue;
+            }
+            // « 0,00 | 1 200,00 | solde » : la colonne vide est écrite à zéro.
+            $second = $this->pdfAmountIndex($items, $amountIndex + 1);
+            if ($second !== null && $this->pdfCents($items[$amountIndex][1]) === 0 && $this->pdfAmountIndex($items, $second + 1) !== null) {
+                array_splice($items, $amountIndex, 1);
             }
             $amountItem = $items[$amountIndex];
             $labelItems = array_slice($items, 0, $amountIndex);
@@ -728,6 +751,7 @@ class MoneyImportService
                 'date' => $full, 'before' => [], 'label' => $label, 'after' => [],
                 'raw' => $amountItem[1], 'center' => $this->pdfCenter($amountItem), 'columns' => $columns,
                 'balance' => $this->pdfRowBalance($items, $amountIndex),
+                'extra' => $this->pdfRowExtra($items, $amountIndex),
                 'y' => $line['y'], 'page' => $line['page'], 'x' => $labelItems !== [] ? $labelItems[0][0] : null,
             ];
         }
@@ -760,18 +784,30 @@ class MoneyImportService
             if ($sign === null && $row['columns']) {
                 $sign = abs($row['center'] - $row['columns']['credit']) < abs($row['center'] - $row['columns']['debit']) ? 1 : -1;
             }
-            $rows[] = ['date' => $row['date'], 'label' => $label, 'raw' => $row['raw'], 'sign' => $sign, 'balance' => $row['balance']];
+            $rows[] = ['date' => $row['date'], 'label' => $label, 'raw' => $row['raw'], 'sign' => $sign, 'balance' => $row['balance'], 'extra' => $row['extra']];
         }
 
         return $this->pdfSignedRows($rows);
     }
 
+    /** Montant écrit entre l'opération et le solde (des frais), 0 s'il n'y en a pas. */
+    private function pdfRowExtra(array $items, int $amountIndex): int
+    {
+        $next = $this->pdfAmountIndex($items, $amountIndex + 1);
+
+        return $next !== null && $this->pdfAmountIndex($items, $next + 1) !== null ? abs((int) $this->pdfCents($items[$next][1])) : 0;
+    }
+
     /** Solde écrit au bout de la ligne, après le montant de l'opération. */
     private function pdfRowBalance(array $items, int $amountIndex): ?int
     {
-        $index = $this->pdfAmountIndex($items, $amountIndex + 1);
+        // Le dernier de la ligne : entre les deux, il peut y avoir des frais.
+        $balance = null;
+        while (($amountIndex = $this->pdfAmountIndex($items, $amountIndex + 1)) !== null) {
+            $balance = $this->pdfCents($items[$amountIndex][1]);
+        }
 
-        return $index === null ? null : $this->pdfCents($items[$index][1]);
+        return $balance;
     }
 
     /**
@@ -786,7 +822,7 @@ class MoneyImportService
         $marked = in_array(-1, array_column($rows, 'sign'), true) && ! in_array(1, array_column($rows, 'sign'), true);
 
         return array_map(fn ($row) => $this->pdfRow($row['date'], $row['label'], $row['raw'], $row['sign'] ?? ($marked ? 1 : null))
-            + ['sure' => $row['sign'] !== null, 'balance' => $row['balance'] ?? null], $rows);
+            + ['sure' => $row['sign'] !== null, 'balance' => $row['balance'] ?? null, 'extra' => $row['extra'] ?? 0], $rows);
     }
 
     /**
@@ -895,10 +931,10 @@ class MoneyImportService
         }
         if (preg_match('/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{4}|\d{2}))?(?=\s|$)/u', $joined, $m)) {
             $month = (int) $m[2];
-        } elseif (preg_match('/^(\d{1,2})(?:er)?\s*'.self::MONTH_PATTERN.'(?:\s+(\d{4}))?(?=\s|$)/iu', $joined, $m)) {
+        } elseif (preg_match('/^(\d{1,2})(?:er|st|nd|rd|th)?[\s\-]*'.self::MONTH_PATTERN.'(?:,?[\s\-]*(20\d{2}|\d{2}(?=\s|$)))?(?=\s|$)/iu', $joined, $m)) {
             $month = StatementWords::month($m[2]);
             $m[3] = $m[3] ?? '';
-        } elseif (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?=\s|$)/', $joined, $n)) {
+        } elseif (preg_match('/^(20\d{2})[\-\/.](\d{2})[\-\/.](\d{2})(?=[\sT]|$)/', $joined, $n)) {
             [$m, $month] = [[$n[0], $n[3], $n[2], $n[1]], (int) $n[2]];
         } elseif (preg_match('/^(\p{L}{3,9})\.? (\d{1,2}),? (\d{4})(?=\s|$)/u', $joined, $n) && StatementWords::month($n[1]) > 0) {
             [$m, $month] = [[$n[0], $n[2], $n[1], $n[3]], StatementWords::month($n[1])]; // « Oct 5, 2026 »
@@ -909,6 +945,10 @@ class MoneyImportService
             return null;
         }
         $used = strlen($m[0]);
+        // « 05/10/2026 14:32 » : l'heure part avec la date.
+        if (preg_match('/^(?:[\sT,]|\s+à\s+|\s+at\s+)*\d{1,2}[:h]\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s?[ap]\.?m\.?)?(?=\s|$)/iu', substr($joined, $used), $time)) {
+            $used += strlen($time[0]);
+        }
         $rest = [];
         foreach ($items as $i => $item) {
             [$start, $end] = $bounds[$i] ?? [PHP_INT_MAX, PHP_INT_MAX];
@@ -967,9 +1007,9 @@ class MoneyImportService
             // Un morceau peut contenir plusieurs titres (« Débit Crédit ») : position estimée de chaque mot.
             foreach (preg_split('/\s+/', $text, -1, PREG_SPLIT_OFFSET_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as [$word, $at]) {
                 $center = $item[0] + ($at + strlen($word) / 2) * 5;
-                if (preg_match('/^(debits?|sorties?|retraits?|sortant|depenses?|withdrawals?)\b/', $word)) {
+                if (preg_match('/^(debits?|sorties?|retraits?|sortant|depenses?|withdrawals?|outgoing|outcome)\b/', $word)) {
                     $debit ??= $center;
-                } elseif (preg_match('/^(credits?|entrees?|depots?|entrant|recettes?|deposits?)\b/', $word)) {
+                } elseif (preg_match('/^(credits?|entrees?|depots?|entrant|recettes?|deposits?|incoming|income)\b/', $word)) {
                     $credit ??= $center;
                 }
             }
@@ -1021,42 +1061,76 @@ class MoneyImportService
     }
 
     /**
-     * Texte écrit lettre par lettre (certains relevés) : les lettres proches sont remises en mots.
+     * Texte écrit lettre par lettre (certains relevés) : les lettres proches sont remises en
+     * mots. Une espace : celle du fichier, sinon un écart plus grand que la largeur de la lettre.
      *
-     * @param  list<array{0: float, 1: string}>  $items
+     * @param  list<array{0: float, 1: string, 2: float, 3: string}>  $items
+     * @param  array<string, float>  $widths
      * @return list<array{0: float, 1: string}>
      */
-    private function mergePdfGlyphs(array $items): array
+    private function mergePdfGlyphs(array $items, array $widths): array
     {
-        $count = count($items);
-        $singles = count(array_filter($items, fn ($item) => mb_strlen($item[1]) === 1));
-        if ($count < 6 || $singles < $count * 0.6) {
-            return $items;
-        }
-        $advances = [];
-        for ($i = 1; $i < $count; $i++) {
-            $gap = $items[$i][0] - $items[$i - 1][0];
-            if ($gap > 0) {
-                $advances[] = $gap / max(1, mb_strlen($items[$i - 1][1]));
-            }
-        }
-        sort($advances);
-        $advance = $advances[intdiv(count($advances), 2)] ?? 5.0;
         $out = [];
         $end = null;
-        foreach ($items as $item) {
-            $gap = $end === null ? INF : $item[0] - $end;
-            if ($gap <= $advance * 0.6) {
-                $out[count($out) - 1][1] .= $item[1];
-            } elseif ($gap <= $advance * 2.2) {
-                $out[count($out) - 1][1] .= ' '.$item[1];
-            } else {
-                $out[] = $item;
+        $space = false;
+        foreach ($items as [$x, $value, $size]) {
+            if ($value === '') {
+                $space = true; // l'espace est écrite dans le fichier
+
+                continue;
             }
-            $end = $item[0] + mb_strlen($item[1]) * $advance;
+            $em = $size > 0 ? $size : 9.0;
+            $gap = $end === null ? INF : ($x - $end) / $em;
+            if ($gap > ($space ? 1.1 : 0.9)) {
+                $out[] = [$x, $value];
+            } else {
+                $out[count($out) - 1][1] .= ($space || $gap > 0.17 ? ' ' : '').$value;
+            }
+            $space = false;
+            $end = $x + $em * ($widths[$value] ?? $widths[''] * self::pdfTextWidth($value));
         }
 
         return $out;
+    }
+
+    /**
+     * Largeur de chaque lettre de la page (en nombre de fois la taille de la police) : le plus
+     * petit écart vu avec la lettre suivante. '' : correction pour les lettres vues une seule fois.
+     *
+     * @param  array<string, list<array{0: float, 1: string, 2: float, 3: string}>>  $rows
+     * @return array<string, float>
+     */
+    private function pdfGlyphWidths(array $rows): array
+    {
+        $seen = [];
+        $ratios = [];
+        foreach ($rows as $items) {
+            foreach ($items as $i => [$x, $value, $size]) {
+                $next = $items[$i + 1] ?? null;
+                if ($next === null || $value === '' || $next[1] === '' || $next[0] <= $x) {
+                    continue;
+                }
+                $advance = ($next[0] - $x) / ($size > 0 ? $size : 9.0);
+                $seen[$value][] = $advance;
+                $ratios[] = $advance / self::pdfTextWidth($value);
+            }
+        }
+        sort($ratios);
+        $widths = ['' => min(2.0, max(0.5, $ratios[intdiv(count($ratios), 2)] ?? 1.0))];
+        $least = array_map(fn ($advances) => min($advances), array_filter($seen, fn ($advances) => count($advances) > 1));
+        // Police à largeur fixe (Courier…) : la même pour toutes les lettres.
+        $sorted = array_values($least);
+        sort($sorted);
+        $middle = $sorted[intdiv(count($sorted), 2)] ?? 0;
+        if (count($least) >= 5 && count(array_filter($least, fn ($w) => abs($w - $middle) < 0.02)) >= 0.7 * count($least)) {
+            return ['' => 1.0] + array_map(fn () => $middle, $seen);
+        }
+        foreach ($least as $value => $width) {
+            // Une lettre toujours suivie d'une espace (« g » de « incoming ») n'a que de grands écarts : plafonnée.
+            $widths[$value] = min($width, $widths[''] * self::pdfTextWidth((string) $value) + 0.08);
+        }
+
+        return $widths;
     }
 
     /**

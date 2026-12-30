@@ -25,6 +25,7 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   détails techniques sans montant ni libellé à transmettre.
   CSV de n'importe quelle banque : séparateur, encodage, lignes d'avant le tableau,
   libellés sur plusieurs lignes ; colonnes reconnues à leur titre ou à leur contenu.
+  PDF écrits lettre par lettre et relevés en anglais (« 1,234.56 EUR ») lus aussi.
   Compte ajouté depuis la page du relevé ; un compte neuf peut partir du solde du relevé.
   Contrôle au centime avec les soldes du relevé (ancien + opérations = nouveau, ou solde
   de chaque ligne) : sens corrigé, écart signalé, solde du compte calable sur la banque.

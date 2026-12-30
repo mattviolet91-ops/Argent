@@ -93,7 +93,7 @@ class ImportController extends Controller
             $issues = array_unique(array_column($reports, 'issue'));
             $request->session()->flash('import_report', implode("\n\n", array_column($reports, 'text')));
             $request->session()->flash('import_issue', $issues[0] ?? 'empty');
-            throw ValidationException::withMessages(['file' => count($issues) === 1 ? self::HELP[$issues[0]] : self::HELP['empty']]);
+            throw ValidationException::withMessages(['file' => implode(' ', array_map(fn ($issue) => self::HELP[$issue], $issues ?: ['empty']))]);
         }
         // Plusieurs relevés : remis dans l'ordre des dates (un seul : l'ordre du fichier).
         if (count($files) > 1) {
