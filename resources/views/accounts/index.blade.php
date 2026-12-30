@@ -3,6 +3,8 @@
 @section('content')
     @include('_nav')
 
+    <div class="action-bar"><a class="btn" href="{{ route('accounts.index', ['ajouter' => 1]) }}#ajouter"><x-icon name="plus" /> Ajouter un compte</a></div>
+
     <div class="grid money-kpis" style="margin-bottom:1rem">
         <div class="card kpi kpi-accent"><span class="label">Patrimoine net</span><span class="value"><x-money-amount :value="$totals['all']" /></span><span class="delta">Perso <x-money-amount :value="$totals['perso']" /> · Pro <x-money-amount :value="$totals['pro']" /></span></div>
         <div class="card kpi"><span class="label">Disponible</span><span class="value"><x-money-amount :value="$totals['courant']" /></span><span class="delta">comptes courants, espèces</span></div>
@@ -25,10 +27,13 @@
         </ul>
     @endforeach
 
-    <details class="card" @if ($errors->any()) open @endif>
+    <details class="card" id="ajouter" @if ($errors->any() || request()->boolean('ajouter')) open @endif>
         <summary><strong>+ Ajouter un compte</strong> <span class="muted small">(livret, assurance-vie, bourse, crypto, crédit, espèces…)</span></summary>
         <form method="POST" action="{{ route('accounts.store') }}" style="margin-top:1rem">
             @csrf
+            @if (old('retour', request('retour')) === 'releve')
+                <input type="hidden" name="retour" value="releve">
+            @endif
             @include('accounts._fields', ['account' => null])
             <div class="form-actions"><button class="btn" type="submit">Ajouter le compte</button></div>
         </form>

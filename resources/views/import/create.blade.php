@@ -17,17 +17,18 @@
                 <label for="account_id">Dans quel compte ?</label>
                 <select id="account_id" name="account_id" required>
                     @foreach ($accountOptions as $account)
-                        <option value="{{ $account->id }}" @selected((string) old('account_id', request('compte')) === (string) $account->id)>{{ $account->name }} ({{ $account->mixed ? 'perso + pro' : $account->scopeLabel() }})</option>
+                        <option value="{{ $account->id }}" @selected((string) old('account_id', request()->integer('compte')) === (string) $account->id)>{{ $account->name }} ({{ $account->mixed ? 'perso + pro' : $account->scopeLabel() }})</option>
                     @endforeach
                 </select>
                 @error('account_id')<span class="error">{{ $message }}</span>@enderror
+                <a class="add-account" href="{{ route('accounts.index', ['ajouter' => 1, 'retour' => 'releve']) }}#ajouter"><x-icon name="plus" /> Ajouter un compte</a>
             </div>
             <div class="field @error('file') has-error @enderror @error('files_count') has-error @enderror">
                 <label for="files">Vos relevés <span class="muted small">(plusieurs mois d'un coup si vous voulez)</span></label>
                 <div class="file-pick" data-file-pick>
                     <x-icon name="file" />
-                    <strong data-file-title>Choisir le PDF</strong>
-                    <span class="small muted" data-file-names>PDF de la banque, ou export CSV / OFX</span>
+                    <strong data-file-title>Choisir le fichier</strong>
+                    <span class="small muted" data-file-names>PDF, CSV ou OFX de la banque</span>
                     <input id="files" type="file" name="files[]" accept=".pdf,.csv,.txt,.ofx,.qfx,application/pdf,text/csv" multiple required>
                 </div>
                 @error('file')<span class="error">{{ $message }}</span>@enderror

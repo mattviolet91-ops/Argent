@@ -1275,6 +1275,8 @@ body { overflow-x: clip; }
 .advisor-answers.is-compact .btn, .advisor-answers.is-compact .q-choice { padding: .5rem .625rem; font-size: .875rem; }
 .advisor-question-head { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
 .advisor-question .progress { margin: .375rem 0 .875rem; height: 6px; }
+.add-account { display: inline-flex; align-items: center; gap: .35rem; margin-top: .5rem; min-height: 2.25rem; font-weight: 600; }
+.add-account svg { width: 1.1rem; height: 1.1rem; }
 .advisor-more { margin-top: .75rem; }
 .advisor-more > summary { list-style: none; cursor: pointer; width: 100%; box-sizing: border-box; }
 .advisor-more > summary::-webkit-details-marker { display: none; }

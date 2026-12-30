@@ -115,6 +115,7 @@ class ImportController extends Controller
         'unreadable' => 'fichier abîmé',
         'no_text' => 'image sans texte',
         'layout' => 'lignes non reconnues',
+        'columns' => 'colonnes non reconnues',
         'empty' => 'aucune opération trouvée',
     ];
 
@@ -124,6 +125,7 @@ class ImportController extends Controller
         'unreadable' => 'Ce fichier PDF n\'a pas pu être ouvert (abîmé, ou pas vraiment un PDF). Téléchargez-le à nouveau depuis l\'app ou le site de la banque.',
         'no_text' => 'Ce PDF ne contient qu\'une image (scan, photo ou capture d\'écran) : il n\'y a aucun texte à lire. Prenez le relevé PDF de la banque (dans son app ou sur son site, rubrique Relevés / Documents), ou l\'export CSV des opérations.',
         'layout' => 'Le texte du relevé est bien lu, mais ses lignes d\'opérations ne sont pas reconnues. Copiez les « détails techniques » ci-dessous (ni montant ni libellé dedans) et envoyez-les pour que ce format soit ajouté. En attendant : export CSV des opérations depuis le site de la banque.',
+        'columns' => 'Ce fichier a bien été ouvert, mais je n\'y trouve pas d\'opérations (une date et un montant par ligne). Vérifiez que c\'est bien la liste des opérations du compte. Si oui, copiez les « détails techniques » ci-dessous (ni montant ni libellé dedans) et envoyez-les pour que ce format soit ajouté.',
         'empty' => 'Aucune opération reconnue. Prenez le relevé PDF de la banque (pas une photo ou un scan), ou exportez les opérations en CSV (ou OFX) depuis l\'espace en ligne de la banque.',
     ];
 
@@ -135,6 +137,13 @@ class ImportController extends Controller
      */
     private static function report(int $number, string $issue, array $seen): array
     {
+        if (isset($seen['delimiter'])) {
+            return ['issue' => $issue, 'text' => implode("\n", [
+                'Fichier '.$number.' (CSV) : '.$issue,
+                'Séparateur : '.($seen['delimiter'] === "\t" ? 'tabulation' : $seen['delimiter']),
+                'Allure des lignes :', ...($seen['shapes'] ?? []),
+            ])];
+        }
         $lines = [
             'Fichier '.$number.' : '.$issue,
             'Protection : '.($seen['protection'] ?? 'aucune'),
@@ -186,6 +195,8 @@ class ImportController extends Controller
         $flips = (array) $request->input('flip', []);
         $tags = (array) $request->input('tag', []);
         $categories = MoneyCategory::query()->pluck('type', 'id');
+
+        $bank = $request->boolean('align') ? $this->bankBalance($account, $data) : null;
 
         $created = 0;
         $tagged = 0;
@@ -245,9 +256,11 @@ class ImportController extends Controller
             }
         });
         // Solde de l'app calé sur celui de la banque, si demandé.
-        $bank = $request->boolean('align') ? $this->bankBalance($account, $data) : null;
-        $aligned = $bank !== null && $account->balance($bank['on']) !== $bank['amount'];
-        if ($aligned) {
+        $aligned = $bank !== null && ($bank['start'] || $account->balance($bank['on']) !== $bank['amount']);
+        if ($aligned && $bank['start']) {
+            // Compte tout neuf : son solde part de celui du relevé.
+            $account->update(['opening_balance' => $bank['amount'], 'opening_on' => $bank['on']->copy()->addDay()]);
+        } elseif ($aligned) {
             $account->update(['opening_balance' => $account->opening_balance + $bank['amount'] - $account->balance($bank['on'])]);
         }
         $this->forget($request);
@@ -280,16 +293,22 @@ class ImportController extends Controller
     /**
      * Solde écrit sur le relevé contrôlé le plus récent, s'il peut être comparé à celui de l'app.
      *
-     * @return array{amount: int, on: Carbon}|null
+     * Un compte tout neuf (sans solde ni opération) part du solde de ce relevé (« start »).
+     *
+     * @return array{amount: int, on: Carbon, start: bool}|null
      */
     private function bankBalance(MoneyAccount $account, array $data): ?array
     {
         $latest = collect($data['checks'] ?? [])->where('status', 'ok')->whereNotNull('close_on')->sortBy('close_on')->last();
-        if (! $latest || $account->isDebt() || $latest['close_on'] < $account->opening_on->toDateString() || $latest['close_on'] > today()->toDateString()) {
+        if (! $latest || $account->isDebt() || $latest['close_on'] > today()->toDateString()) {
+            return null;
+        }
+        $before = $latest['close_on'] < $account->opening_on->toDateString();
+        if ($before && ($account->opening_balance !== 0 || $account->transactions()->exists())) {
             return null;
         }
 
-        return ['amount' => (int) $latest['close'], 'on' => Carbon::parse($latest['close_on'])];
+        return ['amount' => (int) $latest['close'], 'on' => Carbon::parse($latest['close_on']), 'start' => $before];
     }
 
     /** @return array{account_id: int, rows: list<array{date: string, label: string, amount: int, fitid: ?string}>}|null */

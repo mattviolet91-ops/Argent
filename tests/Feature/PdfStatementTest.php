@@ -248,7 +248,7 @@ class PdfStatementTest extends TestCase
             ->assertSessionHas('import_issue', 'layout');
         $report = (string) session('import_report');
         $this->assertStringContainsString('Fichier 1 : layout', $report);
-        $this->assertStringContainsString('aaaaaaaaa 9999', $report);
+        $this->assertStringContainsString('9999 : aaaaa', $report);
         foreach (['Josette', 'Lambert', 'Fromagerie', 'Bertin', '7741'] as $private) {
             $this->assertStringNotContainsString($private, $report);
         }

@@ -52,6 +52,11 @@ class AccountController extends Controller
         $account = MoneyAccount::query()->create($data);
         app(MoneyAlertService::class)->check();
 
+        // Ajouté pendant l'import d'un relevé : retour au relevé, avec ce compte choisi.
+        if ($request->input('retour') === 'releve') {
+            return redirect()->route('import.create', ['compte' => $account->id])->with('status', 'Compte « '.$account->name.' » ajouté : choisissez maintenant son relevé.');
+        }
+
         return redirect()->route('accounts.show', $account)->with('status', 'Compte ajouté.');
     }
 
