@@ -9,7 +9,7 @@
         <form method="POST" action="{{ route('setup.store') }}" class="card">
             @csrf
             <h2>1. Choisissez un code Argent</h2>
-            <p class="small muted">De 4 à 8 chiffres, différent de votre mot de passe. Il sera demandé à chaque ouverture de l'app, et après quelques minutes sans l'utiliser.</p>
+            <p class="small muted">De 4 à 8 chiffres, différent de votre mot de passe. Il sera demandé après une heure sans utiliser l'app (réglable).</p>
             <div class="field @error('code') has-error @enderror">
                 <label for="code">Code Argent</label>
                 <input id="code" class="pin-input" type="password" name="code" inputmode="numeric" pattern="\d{4,8}" maxlength="8" autocomplete="new-password" required autofocus>

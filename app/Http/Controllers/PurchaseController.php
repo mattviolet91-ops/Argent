@@ -24,7 +24,7 @@ class PurchaseController extends Controller
 {
     use ReadsMoneyInput;
 
-    private const FOLDER = 'argent-factures';
+    public const FOLDER = 'argent-factures';
 
     public function __construct(private readonly PrivateFiles $files) {}
 

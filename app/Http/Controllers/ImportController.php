@@ -35,6 +35,9 @@ class ImportController extends Controller
 
     private const SESSION_KEY = 'argent.import';
 
+    /** Relevés lus, en attente de validation. */
+    public const FOLDER = 'argent-imports';
+
     public function __construct(private readonly MoneyImportService $importer) {}
 
     public function create(): View
@@ -162,7 +165,7 @@ class ImportController extends Controller
         $rows = array_slice($rows, 0, MoneyImportService::MAX_ROWS);
 
         $this->forget($request);
-        $path = 'argent-imports/'.Str::random(32).'.json';
+        $path = self::FOLDER.'/'.Str::random(32).'.json';
         Storage::disk('local')->put($path, json_encode(['account_id' => $account->id, 'rows' => $rows, 'unread' => $unread, 'checks' => $checks]));
         $request->session()->put(self::SESSION_KEY, $path);
 

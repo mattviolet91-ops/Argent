@@ -43,4 +43,20 @@ class Settings
         Cache::forget(self::CACHE_KEY);
         $this->values = null;
     }
+
+    /** Efface des réglages : une clé (« alerts.sent ») ou toute une famille (« advisor. »). */
+    public function forget(array $keys): void
+    {
+        foreach (Setting::query()->get(['id', 'key']) as $setting) {
+            foreach ($keys as $key) {
+                if ($setting->key === $key || (str_ends_with($key, '.') && str_starts_with($setting->key, $key))) {
+                    $setting->delete();
+                    break;
+                }
+            }
+        }
+
+        Cache::forget(self::CACHE_KEY);
+        $this->values = null;
+    }
 }

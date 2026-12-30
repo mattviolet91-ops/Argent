@@ -48,7 +48,7 @@
                 </select>
             </div>
             <div class="field">
-                <label for="lock_minutes">Verrouiller tout seul après</label>
+                <label for="lock_minutes">Redemander Face ID (ou le code) après</label>
                 <select id="lock_minutes" name="lock_minutes">
                     @foreach (\App\Services\MoneyLockService::DELAYS as $minutes => $label)
                         <option value="{{ $minutes }}" @selected($lockMinutes === $minutes)>{{ $label }} sans activité</option>
@@ -56,7 +56,7 @@
                 </select>
             </div>
         </div>
-        <label class="check" style="margin-top:.75rem"><input type="checkbox" name="lock_on_leave" value="1" @checked($lockOnLeave)> <span>Verrouiller dès que je quitte l'app plus de 30 secondes <span class="muted small">(autre application, écran éteint)</span></span></label>
+        <label class="check" style="margin-top:.75rem"><input type="checkbox" name="lock_on_leave" value="1" @checked($lockOnLeave)> <span>Verrouiller dès que je quitte l'app plus de 30 secondes <span class="muted small">(autre application, écran éteint) : Face ID sera alors demandé bien plus souvent</span></span></label>
         <h3 style="margin-top:1.25rem">Notifications</h3>
         <label class="check"><input type="checkbox" name="weekly_push" value="1" @checked($weeklyPush)> <span>Me prévenir quand le bilan de la semaine est prêt</span></label>
         <h3 style="margin-top:1.25rem">Alertes</h3>
@@ -249,6 +249,32 @@
                 @endforeach
             </ul>
         @endif
+    </div>
+
+    <div class="card" id="remise-a-zero">
+        <h2>Remettre l'app à zéro</h2>
+        <p class="small muted">Pour tout recommencer : l'app redevient comme au premier jour, avec un compte perso et un compte pro à 0 €.</p>
+        <details class="reset-box" @if ($errors->has('reset_code')) open @endif>
+            <summary class="btn btn-danger-outline">Tout effacer et recommencer…</summary>
+            <ul class="small">
+                <li><strong>Effacé :</strong> @foreach ($resetCounts as $name => $count){{ $name }} ({{ $count }}), @endforeach budgets, objectifs, dépenses fixes, prêts, crédits, bilans, catégories ajoutées et réponses au conseiller.</li>
+                <li><strong>Gardé :</strong> votre connexion, le code, Face ID, les notifications et les widgets.</li>
+                <li><strong>Sauvegarde :</strong> une copie des données est faite juste avant et gardée environ 30 jours (« Vos données », ci-dessus). Les photos et factures jointes n'y sont pas : elles sont effacées pour de bon.</li>
+            </ul>
+            <form method="POST" action="{{ route('settings.reset') }}" data-confirm="Tout effacer et repartir de zéro ? Vos comptes et tous vos mouvements seront retirés de l'app.">
+                @csrf
+                @method('DELETE')
+                @if ($devisLinked)
+                    <label class="check"><input type="checkbox" name="reset_keep_devis" value="1" checked> <span>Garder le lien avec l'app de devis <span class="muted small">(vos paiements et frais de chantier reviendront à la prochaine mise à jour)</span></span></label>
+                @endif
+                <div class="field @error('reset_code') has-error @enderror">
+                    <label for="reset_code">Votre code Argent</label>
+                    <input id="reset_code" class="pin-input" type="password" name="reset_code" inputmode="numeric" maxlength="8" autocomplete="off" required>
+                    @error('reset_code')<span class="error">{{ $message }}</span>@enderror
+                </div>
+                <div class="form-actions"><button class="btn btn-danger" type="submit"><x-icon name="trash" /> Tout effacer</button></div>
+            </form>
+        </details>
     </div>
 
     <div class="card">

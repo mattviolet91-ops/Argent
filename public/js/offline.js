@@ -163,7 +163,7 @@
       return aesKey(raw).then(function (key) {
         return sendQueue(key, node.getAttribute('data-sync-url')).then(function (created) {
           if (created) { window.location.reload(); return; }
-          return refreshSnapshot(key, node.getAttribute('data-data-url'), false);
+          return refreshSnapshot(key, node.getAttribute('data-data-url'), node.getAttribute('data-refresh') === '1');
         });
       });
     }).catch(function () { /* réseau capricieux : on réessaiera à la prochaine page */ });

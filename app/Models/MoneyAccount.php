@@ -42,6 +42,14 @@ class MoneyAccount extends Model
 
     protected $fillable = ['name', 'kind', 'scope', 'mixed', 'opening_balance', 'opening_on', 'alert_below', 'color', 'position', 'archived_at'];
 
+    /** Comptes de départ, perso et pro (installation, remise à zéro). Retourne le compte pro. */
+    public static function createStarting(int $perso = 0, int $pro = 0): self
+    {
+        self::query()->create(['name' => 'Compte perso', 'kind' => 'courant', 'scope' => 'perso', 'opening_balance' => $perso, 'opening_on' => today(), 'color' => '#2E7DBA', 'position' => 1]);
+
+        return self::query()->create(['name' => 'Compte pro', 'kind' => 'courant', 'scope' => 'pro', 'opening_balance' => $pro, 'opening_on' => today(), 'color' => '#1E7F4F', 'position' => 2]);
+    }
+
     protected function casts(): array
     {
         return ['opening_balance' => 'integer', 'alert_below' => 'integer', 'opening_on' => 'date', 'archived_at' => 'datetime', 'mixed' => 'boolean'];

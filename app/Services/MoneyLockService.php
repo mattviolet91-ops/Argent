@@ -31,6 +31,9 @@ class MoneyLockService
     /** Délai de verrouillage automatique, en minutes. */
     public const DELAYS = [5 => '5 minutes', 15 => '15 minutes', 30 => '30 minutes', 60 => '1 heure'];
 
+    /** Face ID (ou le code) n'est demandé qu'une fois par heure au plus. */
+    public const DEFAULT_DELAY = 60;
+
     public function __construct(private readonly Settings $settings) {}
 
     public function ownerId(): ?int
@@ -70,15 +73,15 @@ class MoneyLockService
 
     public function lockMinutes(): int
     {
-        $minutes = (int) $this->settings->get('argent.lock_minutes', 15);
+        $minutes = (int) $this->settings->get('argent.lock_minutes', self::DEFAULT_DELAY);
 
-        return array_key_exists($minutes, self::DELAYS) ? $minutes : 15;
+        return array_key_exists($minutes, self::DELAYS) ? $minutes : self::DEFAULT_DELAY;
     }
 
-    /** Reverrouiller quand l'app passe en arrière-plan plus de 30 secondes. */
+    /** Reverrouiller quand l'app passe en arrière-plan plus de 30 secondes (à activer dans les réglages). */
     public function locksOnLeave(): bool
     {
-        return (bool) $this->settings->get('argent.lock_on_leave', true);
+        return (bool) $this->settings->get('argent.lock_on_leave', false);
     }
 
     public function isUnlocked(Request $request): bool

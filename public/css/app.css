@@ -437,6 +437,10 @@ button.nav-link { width: 100%; border: 0; background: none; font: inherit; color
 }
 @media (min-width: 900px) { .sticky-actions { bottom: 0; margin: 1rem 0 0; padding: .75rem 0; } }
 
+.reset-box > summary { list-style: none; }
+.reset-box > summary::-webkit-details-marker { display: none; }
+.reset-box[open] > summary { margin-bottom: 1rem; }
+.reset-box .field { margin-top: 1rem; max-width: 18rem; }
 .btn-danger-outline { background: transparent; color: var(--danger); border-color: var(--danger); }
 
 /* ---------- Fiche client ---------- */

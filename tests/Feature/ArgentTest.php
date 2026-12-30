@@ -124,8 +124,8 @@ class ArgentTest extends TestCase
         $this->get(route('transactions.index'))->assertRedirect(route('unlock'));
         $this->post(route('unlock.store'), ['code' => '482913'])->assertRedirect(route('transactions.index'));
 
-        // 15 minutes sans rien ouvrir : reverrouillé.
-        Carbon::setTestNow(now()->addMinutes(16));
+        // Une heure sans rien ouvrir : reverrouillé.
+        Carbon::setTestNow(now()->addMinutes(61));
         $this->get(route('dashboard'))->assertRedirect(route('unlock'));
 
         for ($i = 1; $i <= 4; $i++) {

@@ -10,8 +10,8 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
 
 ## Ce qu'elle fait
 
-- Connexion (email + mot de passe), puis **code Argent** à chaque ouverture et après
-  quelques minutes sans activité ; 5 codes faux = blocage 15 minutes + alerte.
+- Connexion (email + mot de passe), puis **code Argent** ou Face ID, redemandé après une
+  heure sans activité (réglable) ; 5 codes faux = blocage 15 minutes + alerte.
 - Comptes perso / pro (courant, livret, espèces…) avec leur solde et leur évolution.
 - Gagné / dépensé / résultat par semaine, mois, année, vue Tout / Perso / Pro,
   comparaison avec la période d'avant, graphiques sur 12 mois.
@@ -28,6 +28,8 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   PDF écrits lettre par lettre et relevés en anglais (« 1,234.56 EUR ») lus aussi.
   Montants à 3 décimales (« 9.690 ») distingués des milliers. Un import peut être annulé
   d'un coup (« Derniers imports »).
+- Remise à zéro (Réglages, avec le code) : sauvegarde, puis toutes les données d'argent
+  sont effacées ; connexion, code, Face ID et widgets gardés (`ResetService`).
   Compte ajouté depuis la page du relevé ; un compte neuf peut partir du solde du relevé.
   Contrôle au centime avec les soldes du relevé (ancien + opérations = nouveau, ou solde
   de chaque ligne) : sens corrigé, écart signalé, solde du compte calable sur la banque.

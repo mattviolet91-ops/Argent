@@ -1,8 +1,8 @@
 <?php
 
+use App\Models\MoneyCategory;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -116,51 +116,8 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        $now = now();
-        $position = 0;
-        $rows = [];
-        foreach (self::CATEGORIES as [$name, $type, $scope, $color, $key]) {
-            $rows[] = [
-                'name' => $name, 'type' => $type, 'scope' => $scope, 'color' => $color, 'system_key' => $key,
-                'position' => ++$position, 'created_at' => $now, 'updated_at' => $now,
-            ];
-        }
-        DB::table('money_categories')->insert($rows);
+        MoneyCategory::createStarting();
     }
-
-    /** [nom, type, portée, couleur, clé système] */
-    private const CATEGORIES = [
-        ['Chantiers (paiements des devis)', 'income', 'pro', '#1E7F4F', 'devis_payment'],
-        ['Autres recettes pro', 'income', 'pro', '#4CAF7A', null],
-        ['Salaire / rémunération', 'income', 'perso', '#2E7DBA', null],
-        ['Aides (CAF, prime…)', 'income', 'perso', '#5AA9E6', null],
-        ['Remboursements', 'income', 'both', '#7FC8A9', null],
-        ['Autres revenus', 'income', 'both', '#9CCC65', null],
-
-        ['Matériaux', 'expense', 'pro', '#C0392B', 'devis_materiaux'],
-        ['Location matériel', 'expense', 'pro', '#D35400', 'devis_location'],
-        ['Déchetterie', 'expense', 'pro', '#A0522D', 'devis_dechets'],
-        ['Carburant, péage, parking', 'expense', 'both', '#E67E22', 'devis_carburant'],
-        ['Outillage', 'expense', 'pro', '#B9770E', 'devis_outillage'],
-        ['URSSAF, impôts, charges', 'expense', 'both', '#7D3C98', null],
-        ['Assurances', 'expense', 'both', '#5B2C6F', null],
-        ['Autres frais pro', 'expense', 'pro', '#8E6E53', 'devis_autre'],
-
-        ['Logement (loyer, crédit)', 'expense', 'perso', '#2C3E50', null],
-        ['Courses', 'expense', 'perso', '#16A085', null],
-        ['Restaurants, sorties', 'expense', 'perso', '#F39C12', null],
-        ['Voiture', 'expense', 'perso', '#E74C3C', null],
-        ['Énergie, eau', 'expense', 'perso', '#F1C40F', null],
-        ['Téléphone, internet', 'expense', 'both', '#3498DB', null],
-        ['Abonnements', 'expense', 'both', '#9B59B6', null],
-        ['Santé', 'expense', 'perso', '#1ABC9C', null],
-        ['Loisirs, vacances', 'expense', 'perso', '#E84393', null],
-        ['Shopping, vêtements', 'expense', 'perso', '#FD79A8', null],
-        ['Enfants, famille', 'expense', 'perso', '#00B894', null],
-        ['Cadeaux', 'expense', 'perso', '#FF7675', null],
-        ['Frais bancaires', 'expense', 'both', '#636E72', null],
-        ['Autres dépenses', 'expense', 'both', '#8A99A6', null],
-    ];
 
     public function down(): void
     {

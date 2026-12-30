@@ -63,9 +63,7 @@ class LockController extends Controller
         DB::transaction(function () use ($request, $settings, $balances) {
             $this->lock->setCode($request->user(), (string) $request->input('code'));
             if (! MoneyAccount::query()->exists()) {
-                MoneyAccount::query()->create(['name' => 'Compte perso', 'kind' => 'courant', 'scope' => 'perso', 'opening_balance' => $balances['perso_balance'], 'opening_on' => today(), 'color' => '#2E7DBA', 'position' => 1]);
-                $pro = MoneyAccount::query()->create(['name' => 'Compte pro', 'kind' => 'courant', 'scope' => 'pro', 'opening_balance' => $balances['pro_balance'], 'opening_on' => today(), 'color' => '#1E7F4F', 'position' => 2]);
-                $settings->set(['argent.sync_account_id' => $pro->id]);
+                $settings->set(['argent.sync_account_id' => MoneyAccount::createStarting($balances['perso_balance'], $balances['pro_balance'])->id]);
             }
         });
         ActivityLogger::log('argent.code', 'App Argent ouverte pour la première fois (code Argent choisi)');

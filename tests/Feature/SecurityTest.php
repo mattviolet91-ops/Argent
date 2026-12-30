@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Models\MoneyAccount;
 use App\Models\MoneyTransaction;
 use App\Models\User;
+use App\Services\MoneyLockService;
 use App\Services\PushService;
+use App\Services\Settings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Mockery;
@@ -81,11 +83,32 @@ class SecurityTest extends TestCase
         $this->assertStringNotContainsString(';=HYPERLINK', $csv);
     }
 
-    public function test_lock_when_leaving_the_app_can_be_turned_off(): void
+    public function test_face_id_or_code_is_asked_once_an_hour_at_most(): void
     {
-        $this->get(route('dashboard'))->assertSee('data-lock-on-leave="1"', false);
-        $this->put(route('settings.update'), ['lock_minutes' => 15])->assertSessionHasNoErrors();
-        $this->get(route('dashboard'))->assertSee('data-lock-on-leave="0"', false);
+        $this->get(route('dashboard'))->assertOk()->assertSee('data-lock-on-leave="0"', false)->assertSee('data-lock-seconds="3600"', false);
+        Carbon::setTestNow(now()->addMinutes(59));
+        $this->get(route('dashboard'))->assertOk();
+        // Chaque page repousse le délai.
+        Carbon::setTestNow(now()->addMinutes(59));
+        $this->get(route('dashboard'))->assertOk();
+        Carbon::setTestNow(now()->addMinutes(61));
+        $this->get(route('dashboard'))->assertRedirect(route('unlock'));
+    }
+
+    public function test_a_stricter_lock_can_be_chosen(): void
+    {
+        $this->put(route('settings.update'), ['lock_minutes' => 15, 'lock_on_leave' => 1])->assertSessionHasNoErrors();
+        $this->get(route('dashboard'))->assertSee('data-lock-on-leave="1"', false)->assertSee('data-lock-seconds="900"', false);
+    }
+
+    public function test_old_lock_settings_are_forgotten_by_the_update(): void
+    {
+        $settings = app(Settings::class);
+        $settings->set(['argent.lock_minutes' => 15, 'argent.lock_on_leave' => true, 'argent.weekly_push' => false]);
+        (require database_path('migrations/2026_12_30_000012_lock_once_an_hour.php'))->up();
+        $lock = app(MoneyLockService::class);
+        $this->assertSame([60, false, true], [$lock->lockMinutes(), $lock->locksOnLeave(), $lock->isConfigured()]);
+        $this->assertFalse(app(Settings::class)->get('argent.weekly_push'));
     }
 
     public function test_pages_are_private_and_never_cached(): void

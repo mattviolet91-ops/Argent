@@ -142,6 +142,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/reglages', [Controllers\SettingsController::class, 'edit'])->name('settings');
         Route::put('/reglages', [Controllers\SettingsController::class, 'update'])->name('settings.update');
+        Route::delete('/reglages/donnees', [Controllers\SettingsController::class, 'reset'])->middleware('throttle:10,1')->name('settings.reset');
         Route::put('/reglages/devis', [Controllers\SettingsController::class, 'updateDevis'])->middleware('throttle:10,1')->name('settings.devis');
         Route::put('/reglages/code', [Controllers\SettingsController::class, 'updateCode'])->middleware('throttle:10,1')->name('settings.code');
         Route::put('/reglages/mot-de-passe', [Controllers\SettingsController::class, 'updatePassword'])->middleware('throttle:10,1')->name('settings.password');

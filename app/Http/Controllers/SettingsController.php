@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\MoneyAccount;
+use App\Models\MoneyAttachment;
+use App\Models\MoneyPurchase;
 use App\Models\MoneyTransaction;
 use App\Models\MoneyWidgetKey;
 use App\Models\WebauthnCredential;
@@ -14,6 +16,7 @@ use App\Services\MoneyAlertService;
 use App\Services\MoneyLockService;
 use App\Services\MoneySyncService;
 use App\Services\PushService;
+use App\Services\ResetService;
 use App\Services\Settings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -57,6 +60,11 @@ class SettingsController extends Controller
             'lockOnLeave' => $this->lock->locksOnLeave(),
             'alertsBudgetWarning' => (bool) $this->settings->get('alerts.budget_warning', true),
             'alertsReminders' => (bool) $this->settings->get('alerts.reminders', true),
+            'resetCounts' => [
+                'comptes' => MoneyAccount::query()->count(),
+                'mouvements' => MoneyTransaction::query()->count(),
+                'justificatifs et factures' => MoneyAttachment::query()->count() + MoneyPurchase::query()->whereNotNull('file_path')->count(),
+            ],
         ]);
     }
 
@@ -152,6 +160,32 @@ class SettingsController extends Controller
         ActivityLogger::log('argent.code', 'Code Argent changé');
 
         return redirect()->route('settings')->with('status', 'Nouveau code Argent enregistré.');
+    }
+
+    /** Remise à zéro : code Argent exigé, sauvegarde faite juste avant. */
+    public function reset(Request $request, ResetService $reset): RedirectResponse
+    {
+        $refuse = fn (string $message) => throw ValidationException::withMessages(['reset_code' => $message])->redirectTo(route('settings').'#remise-a-zero');
+        if ($wait = $this->lock->blockedFor()) {
+            $refuse('Trop de codes faux. Réessayez dans '.max(1, (int) ceil($wait / 60)).' minute(s).');
+        }
+        if (! $this->lock->checkCode((string) $request->string('reset_code'))) {
+            $left = $this->lock->failed($request);
+            $refuse('Code faux : rien n\'a été effacé.'.($left > 0 ? ' Encore '.$left.' essai(s).' : ''));
+        }
+        $this->lock->succeeded();
+
+        $count = MoneyTransaction::query()->count();
+        try {
+            $reset->run($request->boolean('reset_keep_devis'));
+        } catch (\Throwable $e) {
+            report($e);
+            $refuse('La remise à zéro n\'a pas pu se faire. Réessayez plus tard.');
+        }
+        ActivityLogger::log('argent.reset', 'App remise à zéro ('.$count.' mouvement(s) effacé(s), sauvegarde faite avant)');
+
+        return redirect()->route('accounts.index')->with('offline_refresh', true)
+            ->with('status', 'L\'app repart de zéro. Indiquez ce que vous avez aujourd\'hui sur chaque compte, puis importez vos relevés.');
     }
 
     /** « Mettre à jour maintenant » : paiements et frais des devis, dépenses fixes. */
