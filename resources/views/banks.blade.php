@@ -12,10 +12,10 @@
         </div>
     </div>
 
-    @if ($followed->isNotEmpty())
+    @if ($banks->contains('configured', true))
         <form method="POST" action="{{ route('banks.refresh') }}" class="action-bar" data-busy="Mise à jour des comptes…">
             @csrf
-            <button class="btn" type="submit"><x-icon name="repeat" /> Mettre à jour maintenant</button>
+            <button class="btn" type="submit"><x-icon name="repeat" /> {{ $followed->isEmpty() ? 'Chercher mes comptes' : 'Mettre à jour maintenant' }}</button>
         </form>
     @endif
 
@@ -37,7 +37,7 @@
 
             @if ($bank['configured'] && $error)
                 <div class="alert alert-warning">{{ $error['message'] }}
-                    @if ($error['refused']) Les mises à jour automatiques sont en pause jusqu'à une nouvelle clé.@endif</div>
+                    @if ($error['refused']) Les mises à jour automatiques sont en pause : corrigez la clé plus bas.@endif</div>
                 @if ($error['detail'])
                     <details class="import-report">
                         <summary class="small">Détails techniques (sans vos montants ni vos clés)</summary>
@@ -122,6 +122,13 @@
                 </details>
             @else
                 @include('_bank-key')
+                @if ($key === 'mypos')
+                    <details class="bank-more">
+                        <summary class="small">En attendant la validation de myPOS</summary>
+                        <p class="small">Sur le site de myPOS, <strong>Comptes → Relevés → Télécharger</strong> en CSV, puis <a href="{{ route('import.create') }}">mettez le fichier ici</a>. Ces opérations seront reconnues ensuite, sans doublon.</p>
+                        <p class="small">Autre essai possible, sans clé myPOS : dans Qonto, <strong>Compte pro → Comptes → Ajouter un compte → Compte externe</strong>, cherchez myPOS. S'il est dans leur liste, il arrivera ici avec la clé Qonto.</p>
+                    </details>
+                @endif
             @endif
         </section>
     @endforeach

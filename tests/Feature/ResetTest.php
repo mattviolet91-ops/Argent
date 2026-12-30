@@ -65,7 +65,7 @@ class ResetTest extends TestCase
         $transaction = MoneyTransaction::query()->create(['account_id' => $account->id, 'occurred_on' => '2026-12-01', 'amount' => -969000, 'kind' => 'expense', 'label' => 'AUCHAN', 'category_id' => $category, 'recurring_id' => $recurring, 'source' => 'import']);
         $this->post(route('attachments.store', $transaction), ['justificatif' => UploadedFile::fake()->image('ticket.jpg')])->assertSessionHasNoErrors();
         $this->row('money_bank_links', ['provider' => 'qonto', 'external_id' => 'compte-1', 'name' => 'Compte principal', 'account_id' => $account->id]);
-        app(QontoClient::class)->configure('mon-entreprise-1234', 'cle-secrete');
+        app(QontoClient::class)->configure(['login' => 'mon-entreprise-1234', 'secret' => 'cle-secrete']);
         $tag = $this->row('money_tags', ['name' => 'Dupont']);
         DB::table('money_tag_transaction')->insert(['tag_id' => $tag, 'transaction_id' => $transaction->id]);
         $person = $this->row('money_people', ['name' => 'Paul']);

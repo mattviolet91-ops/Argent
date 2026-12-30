@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\ReadsMoneyInput;
 use App\Models\MoneyAccount;
 use App\Models\MoneyBankLink;
 use App\Services\ActivityLogger;
+use App\Services\Banks\BankClient;
 use App\Services\Banks\BankException;
 use App\Services\BankSyncService;
 use App\Services\MoneyAlertService;
@@ -73,30 +74,54 @@ class BankController extends Controller
     public function key(Request $request, string $provider): RedirectResponse
     {
         $client = $this->banks->clients()[$provider];
-        [$login, $secret] = [$provider.'_login', $provider.'_secret'];
-        $request->validate([$login => ['required', 'string', 'max:300'], $secret => ['nullable', 'string', 'max:500']], [], [$login => 'identifiant', $secret => 'clé secrète']);
-        [$id, $key] = [trim((string) $request->input($login)), trim((string) $request->input($secret))];
-        // « identifiant:clé » collé d'un bloc.
-        if ($key === '' && str_contains($id, ':')) {
-            [$id, $key] = array_map('trim', explode(':', $id, 2));
+        $fields = $client->fields();
+        $input = fn (string $name) => $provider.'_'.$name;
+        $request->validate(collect($fields)->mapWithKeys(fn ($f, $name) => [$input($name) => ['nullable', 'string', 'max:500']])->all(), [], collect($fields)->mapWithKeys(fn ($f, $name) => [$input($name) => $f['label']])->all());
+        $values = collect($fields)->map(fn ($f, $name) => trim((string) $request->input($input($name))));
+        // Qonto : « identifiant:clé » collé d'un bloc.
+        if ($provider === 'qonto' && $values['secret'] === '' && str_contains($values['login'], ':')) {
+            $values = collect(array_combine(['login', 'secret'], array_map('trim', explode(':', $values['login'], 2))));
         }
-        if ($id === '' || $key === '' || preg_match('/\s/', $id.$key)) {
-            return $this->back($provider)->withErrors([$key === '' ? $secret : $login => $key === '' ? 'Collez aussi la clé secrète.' : 'Il ne faut ni espace ni retour à la ligne : recopiez la clé telle quelle.'])->withInput([$login => $id]);
+        // Les identifiants reviennent dans le formulaire, jamais les clés secrètes.
+        $shown = $values->filter(fn ($value, $name) => $value !== '' && ! $fields[$name]['secret'])->mapWithKeys(fn ($value, $name) => [$input($name) => $value])->all();
+        $errors = $values->map(fn ($value, $name) => $this->keyError($client, $name, $value))->filter();
+        if ($errors->isNotEmpty()) {
+            return $this->back($provider)->withErrors($errors->mapWithKeys(fn ($message, $name) => [$input($name) => $message])->all())->withInput($shown);
         }
 
-        $client->configure($id, $key);
+        // Vide : la valeur déjà enregistrée est gardée.
+        $client->configure($values->filter(fn ($value) => $value !== '')->all());
         ActivityLogger::log('bank.key', 'Clé '.$client->name().' enregistrée');
         try {
             $links = $this->banks->discover($provider);
         } catch (BankException $e) {
             $client->fail($e);
 
-            return $this->back($provider)->withErrors([$secret => $e->getMessage()])->withInput([$login => $id]);
+            return $this->back($provider)->withErrors([$input($e->field ?? array_key_last($fields)) => $e->getMessage()])->withInput($shown);
         }
 
         return $this->back($provider)->with('status', $links->isEmpty()
             ? $client->name().' est relié, mais aucun compte en euros n\'y est ouvert.'
             : $client->name().' est relié. Choisissez maintenant le compte de l\'app qui reçoit ses opérations.');
+    }
+
+    /** Valeur oubliée, mal recopiée ou mise dans le mauvais champ : vu avant de déranger la banque. */
+    private function keyError(BankClient $client, string $name, string $value): ?string
+    {
+        $fields = $client->fields();
+        if ($value === '') {
+            return $client->has($name) ? null : 'Il manque : '.$fields[$name]['label'].'.';
+        }
+        if (preg_match('/\s/', $value)) {
+            return $fields[$name]['label'].' : il ne faut ni espace ni retour à la ligne, recopiez la valeur telle quelle.';
+        }
+        foreach ($fields as $other => $field) {
+            if ($other !== $name && isset($field['prefix']) && str_starts_with($value, $field['prefix'])) {
+                return $fields[$name]['label'].' : vous avez collé ici votre '.$field['label'].' (il commence par « '.$field['prefix'].' »).';
+            }
+        }
+
+        return null;
     }
 
     /** Un compte de banque alimente un compte de l'app (existant ou nouveau), puis ses opérations arrivent. */
@@ -133,13 +158,19 @@ class BankController extends Controller
     public function refresh(): RedirectResponse
     {
         set_time_limit(240);
+        $known = MoneyBankLink::query()->count();
         try {
             $result = $this->banks->run(manual: true);
         } catch (BankException $e) {
             return back()->withErrors(['bank' => $e->getMessage()]);
         }
 
-        return back()->with('status', 'Comptes à jour : '.self::summary($result['totals']));
+        $found = MoneyBankLink::query()->count() - $known;
+        if ($found > 0) {
+            return redirect()->route('banks.index')->with('status', ($found > 1 ? $found.' nouveaux comptes trouvés' : 'Un nouveau compte trouvé').' : choisissez où mettre ses opérations.');
+        }
+
+        return back()->with('status', $result['accounts'] ? 'Comptes à jour : '.self::summary($result['totals']) : 'Aucun nouveau compte trouvé.');
     }
 
     /** Solde corrigé (myPOS ne le donne pas). */

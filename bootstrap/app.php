@@ -24,5 +24,5 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Jamais gardés pour réafficher un formulaire après une erreur.
         $exceptions->dontFlash(['current_password', 'password', 'password_confirmation', 'code', 'code_confirmation', 'current_code', 'widget_code', 'pdf_password',
-            'devis_token', 'qonto_secret', 'mypos_secret']);
+            'devis_token', 'qonto_secret', 'mypos_client_secret', 'mypos_merchant_secret']);
     })->create();

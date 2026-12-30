@@ -33,6 +33,14 @@ abstract class BankClient
     abstract public function name(): string;
 
     /**
+     * Ce que le propriétaire recopie depuis sa banque. « prefix » : début habituel de la valeur, pour
+     * repérer deux champs échangés ; « group » : titre placé au-dessus du champ.
+     *
+     * @return array<string, array{label: string, secret: bool, prefix?: string, placeholder?: string, group?: string}>
+     */
+    abstract public function fields(): array;
+
+    /**
      * Comptes en euros ouverts chez cette banque. « balance » : solde du jour, null si la banque ne le donne pas.
      *
      * @return list<array{id: string, name: string, iban_end: ?string, balance: ?int}>
@@ -57,17 +65,28 @@ abstract class BankClient
         return true;
     }
 
-    public function isConfigured(): bool
+    /** La banque bloque-t-elle l'accès après quelques refus ? Alors aucun nouvel essai sans que les clés soient renvoyées. */
+    public function locksOut(): bool
     {
-        return $this->stored('login') !== '' && $this->stored('secret') !== '';
+        return false;
     }
 
-    public function configure(string $login, string $secret): void
+    public function isConfigured(): bool
     {
-        $this->settings->set([
-            $this->setting('login') => Crypt::encryptString($login),
-            $this->setting('secret') => Crypt::encryptString($secret),
-        ]);
+        return collect($this->fields())->keys()->every(fn ($name) => $this->has($name));
+    }
+
+    /** Cette valeur est-elle déjà enregistrée ? */
+    public function has(string $name): bool
+    {
+        return $this->stored($name) !== '';
+    }
+
+    /** @param  array<string, string>  $values  valeurs tapées ; celles qui manquent restent comme avant */
+    public function configure(array $values): void
+    {
+        $this->settings->set(collect($values)->only(array_keys($this->fields()))
+            ->mapWithKeys(fn ($value, $name) => [$this->setting($name) => Crypt::encryptString($value)])->all());
         $this->fail(null);
     }
 

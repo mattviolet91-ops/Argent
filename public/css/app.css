@@ -1311,6 +1311,7 @@ body { overflow-x: clip; }
 .bank-form { display: grid; gap: .75rem; margin: .75rem 0 0; }
 .bank-form > .btn { justify-self: start; }
 .bank-form > .money-note { margin: 0; }
+.bank-group { margin: .25rem 0 0; font-size: .9375rem; }
 .bank-more { margin-top: .5rem; }
 .bank-more > summary { cursor: pointer; min-height: 2.25rem; display: inline-flex; align-items: center; color: var(--accent-strong); font-weight: 600; }
 .live-badge { display: block; color: var(--success); font-weight: 600; }

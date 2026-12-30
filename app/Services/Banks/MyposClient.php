@@ -4,21 +4,24 @@ namespace App\Services\Banks;
 
 use App\Models\MoneyBankLink;
 use App\Support\CsvStatement;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
- * myPOS : identifiants API du commerçant (Client ID et Client Secret, créés dans son espace
- * myPOS). myPOS ne donne pas le solde : il est noté une fois à la liaison, puis suivi avec
- * chaque opération. https://developers.mypos.com
+ * myPOS (API Gateway) : une intégration « Account management » du Portail des partenaires,
+ * approuvée par le compte marchand. Deux passes par mise à jour : le jeton de l'intégration
+ * (une heure), puis la session du compte marchand (quelques minutes). myPOS ne donne pas le
+ * solde : il est noté une fois à la liaison, puis suivi avec chaque opération.
+ * https://developers.mypos.com/apis/identity
  */
 class MyposClient extends BankClient
 {
-    private const AUTH = 'https://auth-api.mypos.com/oauth/token';
+    private const URL = 'https://api-gateway.mypos.com/';
 
-    private const URL = 'https://transactions-api.mypos.com/v1.1/';
-
-    private ?string $token = null;
+    /** @var array<string, array{value: string, until: Carbon}> jeton et session, en mémoire seulement */
+    private array $passes = [];
 
     public function key(): string
     {
@@ -30,23 +33,42 @@ class MyposClient extends BankClient
         return 'myPOS';
     }
 
+    public function fields(): array
+    {
+        return [
+            'partner_id' => ['label' => 'Partner ID', 'secret' => false, 'prefix' => 'mps-p-', 'group' => 'Votre intégration (onglet Summary)'],
+            'application_id' => ['label' => 'Application ID', 'secret' => false, 'prefix' => 'mps-app-'],
+            'client_id' => ['label' => 'Partner Client ID', 'secret' => false, 'prefix' => 'client_'],
+            'client_secret' => ['label' => 'Partner Secret', 'secret' => true, 'prefix' => 'secret_'],
+            'merchant_id' => ['label' => 'Merchant Client ID', 'secret' => false, 'prefix' => 'cli_', 'group' => 'Votre compte marchand (onglet Merchants)'],
+            'merchant_secret' => ['label' => 'Merchant Client Secret', 'secret' => true, 'prefix' => 'sec_'],
+        ];
+    }
+
     public function givesBalance(): bool
     {
         return false;
     }
 
-    public function configure(string $login, string $secret): void
+    /** Trois refus de suite et myPOS bloque l'accès : une clé refusée n'est réessayée que si on la renvoie. */
+    public function locksOut(): bool
     {
-        $this->token = null;
-        parent::configure($login, $secret);
+        return true;
+    }
+
+    public function configure(array $values): void
+    {
+        $this->passes = [];
+        // Clés de l'ancienne API de myPOS, remplacée par l'API Gateway.
+        $this->settings->forget([$this->setting('login'), $this->setting('secret')]);
+        parent::configure($values);
     }
 
     public function accounts(): array
     {
         $json = $this->call('accounts', ['page' => 1, 'size' => self::PAGE]);
-        $accounts = $this->rows($json, ['items', 'accounts', 'data']) ?? throw $this->unexpected('accounts', $json);
 
-        return collect($accounts)
+        return collect($this->items('accounts', $json))
             ->filter(fn ($a) => is_array($a) && ! empty($a['account_number']) && ($a['currency'] ?? 'EUR') === 'EUR'
                 && empty($a['is_reserve']) && empty($a['is_suspense_account']))
             ->map(fn ($a) => [
@@ -59,12 +81,12 @@ class MyposClient extends BankClient
 
     public function operations(MoneyBankLink $link, ?Carbon $changedSince): array
     {
-        $from = ($changedSince && $changedSince->gt($link->since) ? $changedSince : $link->since)->toDateString();
+        $from = ($changedSince && $changedSince->gt($link->since) ? $changedSince : $link->since)->toDateString().'T00:00:00Z';
         $operations = [];
         $previous = null;
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
             $json = $this->call('transactions', ['account_number' => $link->external_id, 'from_date' => $from, 'page' => $page, 'size' => self::PAGE]);
-            $rows = $this->rows($json, ['items', 'transactions', 'data']) ?? throw $this->unexpected('transactions', $json);
+            $rows = $this->items('transactions', $json);
             // Page vide, ou la même encore une fois (numéro de page ignoré) : fin.
             if ($rows === [] || $rows === $previous) {
                 break;
@@ -75,7 +97,7 @@ class MyposClient extends BankClient
                     $operations[$operation['ref']] = $operation;
                 }
             }
-            if (! $this->hasNext($json, $page)) {
+            if (empty($json['has_next_page'])) {
                 break;
             }
             $previous = $rows;
@@ -84,30 +106,15 @@ class MyposClient extends BankClient
         return array_values($operations);
     }
 
-    /** Une page de plus ? D'après la réponse ; si elle ne le dit pas, on demande la suivante. */
-    private function hasNext(array $json, int $page): bool
-    {
-        if (isset($json['has_next_page'])) {
-            return (bool) $json['has_next_page'];
-        }
-        $p = $json['pagination'] ?? null;
-
-        return ! (is_array($p) && (int) ($p['size'] ?? 0) > 0 && isset($p['total'])) || $page * (int) $p['size'] < (int) $p['total'];
-    }
-
     /** @return array{ref: string, date: string, amount: int, label: string, notes: ?string, gone: bool, cash: bool}|null */
     private function operation(array $t, MoneyBankLink $link): ?array
     {
         if (isset($t['account_number']) && (string) $t['account_number'] !== $link->external_id) {
             return null;
         }
-        $amount = self::cents($t['transaction_amount'] ?? $t['amount'] ?? null);
-        $on = (string) ($t['date'] ?? $t['transaction_date'] ?? '');
-        $sign = match (strtoupper(substr((string) ($t['sign'] ?? ''), 0, 1))) {
-            'C', '+' => 1,
-            'D', '-' => -1,
-            default => $amount !== null && $amount < 0 ? -1 : null,
-        };
+        $amount = self::cents($t['transaction_amount'] ?? null);
+        $on = (string) ($t['date'] ?? '');
+        $sign = ['credit' => 1, 'debit' => -1][strtolower((string) ($t['sign'] ?? ''))] ?? null;
         if ($amount === null || $sign === null || ! preg_match('/^\d{4}-\d{2}-\d{2}/', $on)) {
             throw $this->unexpected('transactions', [$t]);
         }
@@ -129,56 +136,84 @@ class MyposClient extends BankClient
         ];
     }
 
-    /**
-     * @param  list<string>  $names
-     * @return list<mixed>|null
-     */
-    private function rows(array $json, array $names): ?array
+    /** Lignes d'une page (« items » vaut parfois null quand il n'y a rien). */
+    private function items(string $what, array $json): array
     {
-        if (array_is_list($json)) {
-            return $json;
-        }
-        foreach ($names as $name) {
-            if (is_array($json[$name] ?? null) && array_is_list($json[$name])) {
-                return $json[$name];
-            }
-        }
+        $items = array_key_exists('items', $json) ? $json['items'] ?? [] : null;
 
-        return null;
+        return is_array($items) ? array_values($items) : throw $this->unexpected($what, $json);
     }
 
     /** @return array<array-key, mixed> */
-    private function call(string $path, array $query): array
+    private function call(string $path, array $query, bool $again = false): array
     {
         $token = $this->token();
+        $session = $this->session($token);
+        $status = null;
+        try {
+            return $this->read($path, function () use ($token, $session, $path, $query, &$status) {
+                $response = $this->http()->withToken($token)->withHeaders([
+                    'X-Session' => $session,
+                    'X-Partner-Id' => $this->stored('partner_id'),
+                    'X-Application-Id' => $this->stored('application_id'),
+                ])->get(self::URL.'accounting/v1/'.$path, $query);
+                $status = $response->status();
 
-        return $this->read($path, fn () => $this->http()->withToken($token)
-            ->withHeaders(['API-Key' => $this->stored('login'), 'X-Request-ID' => (string) Str::uuid()])
-            ->get(self::URL.$path, $query));
+                return $response;
+            });
+        } catch (BankException $e) {
+            // Session finie en route : une nouvelle, une seule fois.
+            if ($status === 401 && ! $again) {
+                $this->passes = [];
+
+                return $this->call($path, $query, true);
+            }
+            throw $e->refused ? new BankException('myPOS accepte vos clés mais refuse l\'accès aux comptes : vérifiez le Partner ID et l\'Application ID, et que votre intégration est bien de type « Account management ».', true, $e->detail, 'application_id') : $e;
+        }
     }
 
-    /** Autorisation d'une heure, demandée à chaque mise à jour et jamais enregistrée. */
+    /** Jeton de l'intégration : premier des deux passes. */
     private function token(): string
     {
-        if ($this->token !== null) {
-            return $this->token;
+        return $this->pass('token', 'access_token', fn () => $this->http()->asForm()->post(self::URL.'api/v1/oauth/token', [
+            'client_id' => $this->stored('client_id'), 'client_secret' => $this->stored('client_secret'), 'grant_type' => 'client_credentials',
+        ]), 'myPOS refuse les clés de votre intégration : vérifiez le Partner Client ID et le Partner Secret (onglet Summary).', 'client_secret');
+    }
+
+    /** Session du compte marchand, ouverte avec le jeton. */
+    private function session(string $token): string
+    {
+        return $this->pass('session', 'session', fn () => $this->http()->withToken($token)->asJson()->post(self::URL.'api/v1/auth/session', [
+            'client_id' => $this->stored('merchant_id'), 'client_secret' => $this->stored('merchant_secret'),
+        ]), 'myPOS refuse les clés de votre compte marchand : vérifiez le Merchant Client ID et le Merchant Client Secret (onglet Merchants). Attention : après 3 refus de suite, myPOS bloque l\'accès.', 'merchant_secret');
+    }
+
+    /**
+     * Demande un passe, gardé jusqu'à un peu avant sa fin et jamais enregistré.
+     *
+     * @param  callable(): Response  $send
+     */
+    private function pass(string $what, string $name, callable $send, string $refusal, string $field): string
+    {
+        if (isset($this->passes[$what]) && now()->lt($this->passes[$what]['until'])) {
+            return $this->passes[$what]['value'];
         }
         try {
-            $response = $this->http()->withBasicAuth($this->stored('login'), $this->stored('secret'))->asForm()
-                ->post(self::AUTH, ['grant_type' => 'client_credentials']);
-        } catch (\Throwable) {
-            throw new BankException('myPOS ne répond pas pour le moment : l\'app réessaiera toute seule.', detail: 'token : pas de réponse');
+            $response = $send();
+        } catch (Throwable) {
+            throw new BankException('myPOS ne répond pas pour le moment : l\'app réessaiera toute seule.', detail: $what.' : pas de réponse');
         }
         $json = $response->json();
-        // Mauvais identifiants : myPOS répond 400 ou 401 (« invalid_grant », « invalid_client »).
-        if (in_array($response->status(), [400, 401, 403], true)) {
-            throw $this->refused($this->detail('token', $response, $json));
+        // Mauvais identifiants (400, 401, 403) ou accès bloqué (423).
+        if (in_array($response->status(), [400, 401, 403, 423], true)) {
+            throw new BankException($refusal, true, $this->detail($what, $response, $json), $field);
         }
-        $token = $this->read('token', fn () => $response)['access_token'] ?? null;
-        if (! is_string($token) || $token === '') {
-            throw $this->unexpected('token', $json);
+        $value = $this->read($what, fn () => $response)[$name] ?? null;
+        if (! is_string($value) || $value === '') {
+            throw $this->unexpected($what, $json);
         }
+        $this->passes[$what] = ['value' => $value, 'until' => now()->addSeconds(max(0, (int) ($json['expires_in'] ?? 300) - 30))];
 
-        return $this->token = $token;
+        return $value;
     }
 }

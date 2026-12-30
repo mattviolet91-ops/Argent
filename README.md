@@ -24,7 +24,12 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
   relevé, dépense fixe, paiement des devis ou saisie déjà là sont reconnus (montant et date).
   Paiements par carte en cours comptés puis corrigés, retraits versés au portefeuille
   d'espèces, virements entre ses deux banques reliés, liaison annulable
-  (`BankSyncService`, `Services/Banks`). myPOS ne donne pas le solde : noté une fois, puis suivi.
+  (`BankSyncService`, `Services/Banks`). Un compte d'une autre banque ajouté dans Qonto (« Compte externe »,
+  myPOS par exemple) arrive avec la clé Qonto. myPOS passe par son API Gateway
+  (`https://api-gateway.mypos.com/`) : intégration « Account management » du Portail des
+  partenaires, identifiants partenaire et marchand, jeton puis session ; une clé refusée n'est
+  jamais réessayée toute seule (blocage après 3 refus). myPOS ne donne pas le solde : noté une
+  fois, puis suivi.
 - Import de relevés bancaires PDF (celui envoyé par la banque, même protégé : RC4 ou AES,
   mot de passe à taper s'il y en a un ; mises en page des banques courantes, relevés
   ré-imprimés en PDF), CSV ou OFX, plusieurs d'un coup (doublons écartés, même si les

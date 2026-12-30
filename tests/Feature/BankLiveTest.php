@@ -38,10 +38,20 @@ class BankLiveTest extends TestCase
 
     private bool $keyWorks = true;
 
-    /** Opérations chez myPOS ; ancienne forme de réponse (« transactions », « pagination »). */
+    /** Compte myPOS ajouté dans Qonto comme « compte externe ». */
+    private bool $myposInQonto = false;
+
+    private const MYPOS = [
+        'mypos_partner_id' => 'mps-p-10000214', 'mypos_application_id' => 'mps-app-30001202', 'mypos_client_id' => 'client_5c8bfaa7', 'mypos_client_secret' => 'secret_0a5c3bbf',
+        'mypos_merchant_id' => 'cli_xz1nFRE9', 'mypos_merchant_secret' => 'sec_x3iPoYX9',
+    ];
+
+    /** Opérations chez myPOS ; session en cours, et nombre de demandes qu'elle accepte encore. */
     private array $mypos = [];
 
-    private bool $myposOld = false;
+    private int $session = 0;
+
+    private int $sessionUses = 100;
 
     private array $devis = ['payments' => [], 'expenses' => [], 'summary' => []];
 
@@ -55,10 +65,7 @@ class BankLiveTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             'thirdparty.qonto.com/*' => fn (Request $r) => $this->fakeQonto($r),
-            'auth-api.mypos.com/oauth/token' => fn (Request $r) => $r->hasHeader('Authorization', 'Basic '.base64_encode(self::LOGIN.':'.self::SECRET)) && $r['grant_type'] === 'client_credentials'
-                ? Http::response(['access_token' => 'jeton', 'token_type' => 'Bearer', 'expires_in' => 3600])
-                : Http::response(['error' => 'invalid_grant'], 400),
-            'transactions-api.mypos.com/*' => fn (Request $r) => $this->fakeMypos($r),
+            'api-gateway.mypos.com/*' => fn (Request $r) => $this->fakeMypos($r),
             'devis.test/*' => fn () => Http::response($this->devis),
         ]);
     }
@@ -75,11 +82,14 @@ class BankLiveTest extends TestCase
             return Http::response(['message' => 'Invalid credentials'], 401);
         }
         if (str_contains($request->url(), '/v2/organization')) {
-            return Http::response(['organization' => ['slug' => 'x', 'bank_accounts' => [
+            // Les comptes d'autres banques ne viennent que s'ils sont demandés.
+            $external = str_contains($request->url(), 'include_external_accounts=true') && $this->myposInQonto;
+
+            return Http::response(['organization' => ['slug' => 'x', 'bank_accounts' => array_filter([
                 ['id' => 'acc-1', 'name' => 'Compte principal', 'iban' => 'FR7616798000010000005663951', 'currency' => 'EUR', 'balance' => $this->qontoBalance + 40, 'authorized_balance' => $this->qontoBalance, 'status' => 'active', 'main' => true, 'is_external_account' => false],
                 ['id' => 'acc-2', 'name' => 'Ancien', 'currency' => 'EUR', 'balance' => 0, 'authorized_balance' => 0, 'status' => 'closed', 'is_external_account' => false],
-                ['id' => 'acc-3', 'name' => 'Autre banque', 'currency' => 'EUR', 'balance' => 9, 'authorized_balance' => 9, 'status' => 'active', 'is_external_account' => true],
-            ]]]);
+                $external ? ['id' => 'acc-3', 'name' => 'myPOS EUR', 'iban' => 'IE27MPOS99039012345678', 'currency' => 'EUR', 'balance' => 640.31, 'authorized_balance' => 640.31, 'status' => 'active', 'is_external_account' => true] : null,
+            ])]]);
         }
         $url = rawurldecode($request->url());
         preg_match('/[?&]page=(\d+)/', $url, $page);
@@ -87,7 +97,8 @@ class BankLiveTest extends TestCase
         $rows = array_values(array_filter($this->qonto, fn ($t) => in_array($t['status'], $statuses[1], true)
             && (! preg_match('/updated_at_from=([^&]+)/', $url, $m) || $t['updated_at'] >= $m[1])
             && (! preg_match('/emitted_at_from=([^&]+)/', $url, $m) || $t['emitted_at'] >= $m[1])));
-        $this->assertStringContainsString('bank_account_id=acc-1', $url);
+        preg_match('/bank_account_id=([\w-]+)/', $url, $account);
+        $rows = array_values(array_filter($rows, fn ($t) => ($t['bank_account_id'] ?? 'acc-1') === $account[1]));
         $current = (int) $page[1];
 
         // Pages de 2 : l'app doit suivre « next_page » jusqu'au bout.
@@ -96,21 +107,38 @@ class BankLiveTest extends TestCase
 
     private function fakeMypos(Request $request)
     {
-        if (! $request->hasHeader('Authorization', 'Bearer jeton') || ! $request->hasHeader('API-Key', self::LOGIN) || ! $request->hasHeader('X-Request-ID')) {
-            return Http::response(['error' => 'Unauthorized.'], 401);
+        $refused = fn (int $status) => Http::response(['type' => 'about:blank', 'title' => 'Unauthorized', 'status' => $status], $status);
+        if ($request->url() === 'https://api-gateway.mypos.com/api/v1/oauth/token') {
+            return $request->isForm() && $request->data() == ['client_id' => self::MYPOS['mypos_client_id'], 'client_secret' => self::MYPOS['mypos_client_secret'], 'grant_type' => 'client_credentials']
+                ? Http::response(['access_token' => 'jeton', 'expires_in' => 3600, 'token_type' => 'Bearer', 'scope' => 'accounting.read']) : $refused(401);
         }
-        if (str_contains($request->url(), '/accounts')) {
+        if (! $request->hasHeader('Authorization', 'Bearer jeton')) {
+            return $refused(401);
+        }
+        if ($request->url() === 'https://api-gateway.mypos.com/api/v1/auth/session') {
+            return $request->isJson() && $request->data() == ['client_id' => self::MYPOS['mypos_merchant_id'], 'client_secret' => self::MYPOS['mypos_merchant_secret']]
+                ? Http::response(['session' => 'session-'.++$this->session, 'expires_in' => 300]) : $refused(400);
+        }
+        if (! $request->hasHeader('X-Session', 'session-'.$this->session) || $this->sessionUses-- <= 0) {
+            $this->sessionUses = 100;
+
+            return $refused(401);
+        }
+        if (! $request->hasHeader('X-Partner-Id', self::MYPOS['mypos_partner_id']) || ! $request->hasHeader('X-Application-Id', self::MYPOS['mypos_application_id'])) {
+            return $refused(403);
+        }
+        $path = parse_url($request->url(), PHP_URL_PATH);
+        if ($path === '/accounting/v1/accounts') {
             return Http::response(['items' => [
                 ['account_number' => '50480563548', 'iban' => 'IE27MPOS99039012345678', 'currency' => 'EUR', 'name' => 'EUR Account', 'is_reserve' => false, 'is_suspense_account' => false],
                 ['account_number' => '50480563549', 'iban' => '50480563549', 'currency' => 'EUR', 'name' => 'Reserve', 'is_reserve' => true, 'is_suspense_account' => false],
-            ], 'page' => 1, 'has_next_page' => false]);
+            ], 'page' => 1, 'page_size' => 100, 'total_pages' => 1, 'total_count' => 2, 'has_previous_page' => false, 'has_next_page' => false]);
         }
-        $rows = array_values(array_filter($this->mypos, fn ($t) => substr($t['date'], 0, 10) >= $request['from_date']));
+        $this->assertSame('/accounting/v1/transactions', $path);
+        $rows = array_values(array_filter($this->mypos, fn ($t) => $request['from_date'] <= $t['date'].'Z'));
         $page = (int) $request['page'];
 
-        return Http::response($this->myposOld
-            ? ['transactions' => array_slice($rows, ($page - 1) * 2, 2), 'pagination' => ['page' => $page, 'size' => 2, 'total' => count($rows)]]
-            : ['items' => array_slice($rows, ($page - 1) * 2, 2), 'page' => $page, 'has_next_page' => $page * 2 < count($rows)]);
+        return Http::response(['items' => array_slice($rows, ($page - 1) * 2, 2) ?: null, 'page' => $page, 'page_size' => 2, 'total_count' => count($rows), 'has_previous_page' => $page > 1, 'has_next_page' => $page * 2 < count($rows)]);
     }
 
     private function q(string $id, string $at, float $amount, string $label, array $more = []): array
@@ -124,7 +152,7 @@ class BankLiveTest extends TestCase
     private function m(int $id, string $at, float $amount, string $description, string $type = '013'): void
     {
         $this->mypos[$id] = ['id' => $id, 'date' => $at.'T10:52:36', 'payment_reference' => 'POSA'.$id, 'transaction_type' => $type, 'transaction_currency' => 'EUR', 'transaction_amount' => abs($amount),
-            'sign' => $amount < 0 ? ($this->myposOld ? 'D' : 'Debit') : ($this->myposOld ? 'C' : 'Credit'), 'account_number' => '50480563548', 'billing_descriptor' => 'MATTS COUVERTURE', 'description' => $description];
+            'sign' => $amount < 0 ? 'Debit' : 'Credit', 'account_number' => '50480563548', 'billing_descriptor' => 'MATTS COUVERTURE', 'description' => $description];
     }
 
     private function linkQonto(string|int $account = 'new', string $since = '12'): MoneyBankLink
@@ -138,7 +166,7 @@ class BankLiveTest extends TestCase
 
     private function linkMypos(string|int $account = 'new', string $balance = '1 000,00'): MoneyBankLink
     {
-        $this->post(route('banks.key', 'mypos'), ['mypos_login' => self::LOGIN, 'mypos_secret' => self::SECRET])->assertSessionHasNoErrors();
+        $this->post(route('banks.key', 'mypos'), self::MYPOS)->assertSessionHasNoErrors();
         $link = MoneyBankLink::query()->where('provider', 'mypos')->sole();
         $this->post(route('banks.connect', $link), ['app_account' => $account, 'since' => '12', 'bank_balance' => $balance])->assertSessionHasNoErrors();
 
@@ -343,36 +371,79 @@ class BankLiveTest extends TestCase
 
     public function test_mypos_balance_is_noted_once_then_follows_each_operation(): void
     {
-        foreach ([false, true] as $old) {
-            $this->myposOld = $old;
-            $this->mypos = [];
-            $this->m(1, '2026-12-20', 250, 'MATTS COUVERTURE - 000071 / Payment on TID 80111029, 250.00 EUR');
-            $this->m(2, '2026-12-20', -4.23, 'Fee, -4.23 EUR', '501');
-            $this->m(3, '2026-12-22', -9.69, 'AUCHAN, -9.69 EUR');
-            $link = $this->linkMypos();
-            $account = $link->account;
-            $this->assertSame(['MATTS COUVERTURE - 000071 / Payment on TID 80111029', 'Fee', 'AUCHAN'], $link->transactions()->orderBy('bank_ref')->pluck('label')->all());
-            $this->assertSame([25000, -423, -969], $link->transactions()->orderBy('bank_ref')->pluck('amount')->all());
-            $this->assertSame(100000, $account->balance());
+        $this->m(1, '2026-12-20', 250, 'MATTS COUVERTURE - 000071 / Payment on TID 80111029, 250.00 EUR');
+        $this->m(2, '2026-12-20', -4.23, 'Fee, -4.23 EUR', '501');
+        $this->m(3, '2026-12-22', -9.69, 'AUCHAN, -9.69 EUR');
+        $link = $this->linkMypos();
+        $account = $link->account;
+        $this->assertSame(['MATTS COUVERTURE - 000071 / Payment on TID 80111029', 'Fee', 'AUCHAN'], $link->transactions()->orderBy('bank_ref')->pluck('label')->all());
+        $this->assertSame([25000, -423, -969], $link->transactions()->orderBy('bank_ref')->pluck('amount')->all());
+        $this->assertSame(100000, $account->balance());
 
-            $this->m(4, '2026-12-30', 100, 'MATTS COUVERTURE - 000072 / Payment on TID 80111029, 100.00 EUR');
-            foreach ([1, 2] as $again) {
-                $this->post(route('banks.refresh'))->assertSessionHasNoErrors();
-                $this->assertSame(110000, $account->refresh()->balance());
-                $this->assertSame(4, $link->transactions()->count());
-            }
-            $this->put(route('banks.balance', $link), ['bank_balance' => '1 080,10'])->assertSessionHasNoErrors();
-            $this->assertSame(108010, $account->refresh()->balance());
-            $this->delete(route('banks.unlink', $link), ['remove' => '1']);
+        $this->m(4, '2026-12-30', 100, 'MATTS COUVERTURE - 000072 / Payment on TID 80111029, 100.00 EUR');
+        foreach ([1, 2] as $again) {
+            $this->post(route('banks.refresh'))->assertSessionHasNoErrors();
+            $this->assertSame(110000, $account->refresh()->balance());
+            $this->assertSame(4, $link->transactions()->count());
+        }
+        $this->put(route('banks.balance', $link), ['bank_balance' => '1 080,10'])->assertSessionHasNoErrors();
+        $this->assertSame(108010, $account->refresh()->balance());
+    }
+
+    public function test_mypos_session_ending_midway_is_renewed_once(): void
+    {
+        foreach (range(1, 7) as $i) {
+            $this->m($i, '2026-12-1'.$i, 10 * $i, 'Payment '.$i);
+        }
+        $this->post(route('banks.key', 'mypos'), self::MYPOS)->assertSessionHasNoErrors();
+        // Une session sert à plusieurs demandes ; elle s'arrête ici au milieu des pages.
+        $this->sessionUses = 3;
+        $this->post(route('banks.connect', MoneyBankLink::query()->sole()), ['app_account' => 'new', 'since' => '12', 'bank_balance' => '10'])->assertSessionHasNoErrors();
+        $this->assertSame(7, MoneyTransaction::query()->count());
+        $this->assertNull(app(BankSyncService::class)->clients()['mypos']->error());
+        $this->assertSame(3, $this->session);
+    }
+
+    public function test_wrong_mypos_keys_are_explained_and_never_tried_again_alone(): void
+    {
+        $send = fn (array $change) => $this->post(route('banks.key', 'mypos'), $change + self::MYPOS);
+
+        // Champ oublié, valeurs échangées, espace : vu sans déranger myPOS.
+        $send(['mypos_merchant_id' => ''])->assertSessionHasErrors(['mypos_merchant_id' => 'Il manque : Merchant Client ID.']);
+        $send(['mypos_client_id' => self::MYPOS['mypos_merchant_id']])->assertSessionHasErrors(['mypos_client_id' => 'Partner Client ID : vous avez collé ici votre Merchant Client ID (il commence par « cli_ »).']);
+        $send(['mypos_client_secret' => 'secret_ 0a5c'])->assertSessionHasErrors('mypos_client_secret');
+        $this->assertSame(self::MYPOS['mypos_partner_id'], session()->getOldInput('mypos_partner_id'));
+        $this->assertNull(session()->getOldInput('mypos_client_secret'));
+        Http::assertNothingSent();
+
+        // Refusé par myPOS : le message dit quelle paire est mauvaise, et plus rien ne part, même à la main.
+        $send(['mypos_client_secret' => 'secret_faux'])->assertSessionHasErrors('mypos_client_secret');
+        Http::assertSentCount(1);
+        $send(['mypos_merchant_secret' => 'sec_faux'])->assertSessionHasErrors('mypos_merchant_secret');
+        Http::assertSentCount(3);
+        $this->artisan('app:argent-banques')->assertSuccessful();
+        $this->post(route('banks.refresh'))->assertSessionHasErrors('bank');
+        Http::assertSentCount(3);
+        $page = $this->get(route('banks.index'))->assertOk()->assertSee('clé refusée')->assertSee('après 3 refus de suite')->getContent();
+        foreach (self::MYPOS as $value) {
+            $this->assertStringNotContainsString($value, $page);
+        }
+
+        // Une seule valeur corrigée : les autres sont gardées. Mauvaise application : expliqué aussi.
+        $this->post(route('banks.key', 'mypos'), ['mypos_merchant_secret' => self::MYPOS['mypos_merchant_secret'], 'mypos_application_id' => 'mps-app-1'])->assertSessionHasErrors('mypos_application_id');
+        $this->assertStringContainsString('Account management', app(BankSyncService::class)->clients()['mypos']->error()['message']);
+        $this->post(route('banks.key', 'mypos'), ['mypos_application_id' => self::MYPOS['mypos_application_id']])->assertSessionHasNoErrors();
+        $this->assertSame(['50480563548'], MoneyBankLink::query()->pluck('external_id')->all());
+        $stored = Setting::query()->where('key', 'like', 'banks.%')->get()->toJson();
+        foreach (self::MYPOS as $value) {
+            $this->assertStringNotContainsString($value, $stored);
         }
     }
 
-    public function test_wrong_mypos_key_and_unknown_answers_are_explained(): void
+    public function test_unknown_mypos_answer_is_explained_without_any_value(): void
     {
-        $this->post(route('banks.key', 'mypos'), ['mypos_login' => 'autre', 'mypos_secret' => self::SECRET])->assertSessionHasErrors(['mypos_secret' => 'Clé refusée par myPOS : vérifiez l\'identifiant et la clé secrète, ou créez-en une nouvelle.']);
-
-        $this->mypos[1] = ['id' => 1, 'date' => '2026-12-20', 'valeur' => 1234.56, 'account_number' => '50480563548', 'description' => 'SECRET CLIENT'];
-        $this->post(route('banks.key', 'mypos'), ['mypos_login' => self::LOGIN, 'mypos_secret' => self::SECRET])->assertSessionHasNoErrors();
+        $this->mypos[1] = ['id' => 1, 'date' => '2026-12-20T10:00:00', 'valeur' => 1234.56, 'account_number' => '50480563548', 'description' => 'SECRET CLIENT'];
+        $this->post(route('banks.key', 'mypos'), self::MYPOS)->assertSessionHasNoErrors();
         $this->post(route('banks.connect', MoneyBankLink::query()->sole()), ['app_account' => 'new', 'since' => '12', 'bank_balance' => '10'])->assertSessionHasErrors('bank');
         $error = app(BankSyncService::class)->clients()['mypos']->error();
         $this->assertStringContainsString('valeur', $error['detail']);
@@ -402,10 +473,30 @@ class BankLiveTest extends TestCase
         $this->assertSame(0, MoneyTransaction::query()->real()->count());
     }
 
+    public function test_mypos_added_inside_qonto_arrives_with_the_qonto_key(): void
+    {
+        $this->q('a', '2026-12-28', -30, 'STATION TOTAL');
+        $this->linkQonto($this->pro()->id);
+        $this->get(route('banks.index'))->assertOk()->assertSee('Compte externe')->assertDontSee('via Qonto');
+
+        $this->myposInQonto = true;
+        $this->q('m1', '2026-12-29', 250, 'MATTS COUVERTURE - 000071 / Payment on TID 80111029', ['bank_account_id' => 'acc-3', 'operation_type' => 'other']);
+        $this->post(route('banks.refresh'))->assertRedirect(route('banks.index'))->assertSessionHas('status', 'Un nouveau compte trouvé : choisissez où mettre ses opérations.');
+        $this->get(route('banks.index'))->assertOk()->assertSee('myPOS EUR (via Qonto) ····5678');
+        $link = MoneyBankLink::query()->where('external_id', 'acc-3')->sole();
+        $this->post(route('banks.connect', $link), ['app_account' => 'new', 'since' => '12'])->assertSessionHasNoErrors();
+
+        $account = $link->refresh()->account;
+        $this->assertSame(['myPOS EUR (via Qonto)', 64031], [$account->name, $account->balance()]);
+        $this->assertSame(['qonto:m1'], $account->transactions()->pluck('bank_ref')->all());
+        $this->artisan('app:argent-banques')->assertSuccessful();
+        $this->assertSame(2, MoneyTransaction::query()->count());
+    }
+
     public function test_one_app_account_follows_only_one_bank_account(): void
     {
         $this->linkQonto($this->pro()->id);
-        $this->post(route('banks.key', 'mypos'), ['mypos_login' => self::LOGIN, 'mypos_secret' => self::SECRET]);
+        $this->post(route('banks.key', 'mypos'), self::MYPOS);
         $link = MoneyBankLink::query()->where('provider', 'mypos')->sole();
         $this->post(route('banks.connect', $link), ['app_account' => $this->pro()->id, 'since' => '3', 'bank_balance' => '1'])->assertSessionHasErrors('app_account');
         $this->post(route('banks.connect', $link), ['app_account' => 'new', 'since' => '3'])->assertSessionHasErrors('bank_balance');

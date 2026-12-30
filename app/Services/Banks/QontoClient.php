@@ -8,7 +8,8 @@ use Illuminate\Support\Str;
 
 /**
  * Qonto : clé API du propriétaire (Intégrations et partenariats → Clé API), un identifiant et
- * une clé secrète. https://docs.qonto.com
+ * une clé secrète. Les comptes d'autres banques ajoutés dans Qonto (« Compte externe »)
+ * arrivent aussi par elle. https://docs.qonto.com
  */
 class QontoClient extends BankClient
 {
@@ -24,20 +25,28 @@ class QontoClient extends BankClient
         return 'Qonto';
     }
 
+    public function fields(): array
+    {
+        return [
+            'login' => ['label' => 'Identifiant', 'secret' => false, 'placeholder' => 'ex. mon-entreprise-1234'],
+            'secret' => ['label' => 'Clé secrète', 'secret' => true],
+        ];
+    }
+
     public function accounts(): array
     {
-        $json = $this->call('organization');
+        $json = $this->call('organization?include_external_accounts=true', 'organization');
         $accounts = $json['organization']['bank_accounts'] ?? null;
         if (! is_array($accounts)) {
             throw $this->unexpected('organization', $json);
         }
 
         return collect($accounts)
-            ->filter(fn ($a) => is_array($a) && ! empty($a['id']) && ($a['status'] ?? 'active') === 'active'
-                && empty($a['is_external_account']) && ($a['currency'] ?? 'EUR') === 'EUR')
+            ->filter(fn ($a) => is_array($a) && ! empty($a['id']) && ($a['status'] ?? 'active') === 'active' && ($a['currency'] ?? 'EUR') === 'EUR')
             ->map(fn ($a) => [
                 'id' => (string) $a['id'],
-                'name' => mb_substr(trim((string) ($a['name'] ?? '')) ?: 'Compte Qonto', 0, 120),
+                'name' => mb_substr(trim((string) ($a['name'] ?? '')) ?: (empty($a['is_external_account']) ? 'Compte Qonto' : 'Autre banque'), 0, 60)
+                    .(empty($a['is_external_account']) ? '' : ' (via Qonto)'),
                 'iban_end' => self::ibanEnd($a['iban'] ?? null),
                 // Solde disponible : les paiements par carte en cours y sont déjà déduits.
                 'balance' => self::cents($a['authorized_balance'] ?? $a['balance'] ?? null),
@@ -99,7 +108,7 @@ class QontoClient extends BankClient
             'label' => mb_substr($label, 0, 160),
             'notes' => mb_substr(trim((string) ($t['note'] ?? '')), 0, 500) ?: null,
             'gone' => ! in_array($status, ['completed', 'pending'], true),
-            'cash' => ! $credit && ($t['category'] ?? '') === 'atm' && ($t['operation_type'] ?? '') === 'card',
+            'cash' => ! $credit && ($t['category'] ?? '') === 'atm' && ($t['operation_type'] ?? '') !== 'qonto_fee',
         ];
     }
 

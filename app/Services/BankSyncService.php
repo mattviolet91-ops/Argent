@@ -115,7 +115,7 @@ class BankSyncService
     /**
      * Met à jour les comptes reliés.
      *
-     * @param  bool  $manual  demandé par le propriétaire : une clé refusée est réessayée, l'erreur remonte
+     * @param  bool  $manual  demandé par le propriétaire : nouveaux comptes cherchés, clé refusée réessayée, l'erreur remonte
      * @return array{totals: array{added: int, matched: int, removed: int}, accounts: int}
      *
      * @throws BankException seulement si $manual
@@ -138,10 +138,20 @@ class BankSyncService
         $failure = null;
         try {
             foreach ($this->clients() as $key => $client) {
-                if (($provider !== null && $provider !== $key) || ! $client->isConfigured() || (! $manual && ($client->error()['refused'] ?? false))) {
+                if (($provider !== null && $provider !== $key) || ! $client->isConfigured()) {
+                    continue;
+                }
+                $error = $client->error();
+                if (($error['refused'] ?? false) && (! $manual || $client->locksOut())) {
+                    $failure ??= new BankException($error['message'], true, $error['detail']);
+
                     continue;
                 }
                 try {
+                    if ($manual) {
+                        // Compte ouvert, ou autre banque ajoutée dans Qonto, depuis la dernière fois.
+                        $this->discover($key);
+                    }
                     foreach (MoneyBankLink::query()->followed()->where('provider', $key)->with('account')->orderBy('id')->get() as $link) {
                         foreach ($this->sync($link, $client) as $name => $count) {
                             $totals[$name] += $count;
