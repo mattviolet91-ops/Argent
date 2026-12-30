@@ -44,7 +44,7 @@ class MoneySubscriptionService
     {
         $today = ($today ?? today())->copy()->startOfDay();
         $rows = MoneyTransaction::query()->real()->where('amount', '<', 0)->whereNull('recurring_id')
-            ->whereIn('source', ['import', 'manual'])
+            ->whereIn('source', ['import', 'banque', 'manual'])
             ->whereDate('occurred_on', '>=', $today->copy()->subMonths(13))->whereDate('occurred_on', '<=', $today)
             ->orderBy('occurred_on')->get(['id', 'account_id', 'category_id', 'occurred_on', 'amount', 'label', 'source']);
 

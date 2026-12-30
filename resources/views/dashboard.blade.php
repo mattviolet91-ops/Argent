@@ -59,7 +59,14 @@
         </a>
     @endif
 
-    @if ($latest->isNotEmpty())
+    @if ($live->isNotEmpty())
+        <div class="statement-shortcut live-bar {{ $bankError ? 'has-error' : '' }}">
+            <x-icon name="bank" />
+            <a href="{{ route('banks.index') }}"><strong>{{ $bankError ? 'Banque à vérifier' : 'Comptes en direct' }}</strong><small>{{ $bankError ?? ($live->max('last_synced_at') ? 'Mis à jour '.\App\Http\Controllers\BankController::when($live->max('last_synced_at')) : 'Première mise à jour en attente') }}</small></a>
+            <form method="POST" action="{{ route('banks.refresh') }}" data-busy="Mise à jour des comptes…">@csrf<button class="btn btn-sm btn-secondary" type="submit"><x-icon name="repeat" /> Actualiser</button></form>
+        </div>
+    @elseif ($latest->isNotEmpty())
+        <a class="statement-shortcut" href="{{ route('banks.index') }}"><x-icon name="bank" /> <span><strong>Relier Qonto ou myPOS</strong><small>Les opérations arrivent toutes seules, jusqu'à aujourd'hui</small></span></a>
         <a class="statement-shortcut" href="{{ route('import.create') }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>{{ $lastStatement ? 'Dernier relevé mis le '.$lastStatement->format('d/m/Y') : 'Toutes les opérations du mois d\'un coup' }}</small></span></a>
     @endif
 

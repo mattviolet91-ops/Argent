@@ -213,6 +213,8 @@ img { max-width: 100%; }
 .small { font-size: .875rem; }
 
 .grid { display: grid; gap: 1rem; }
+/* Un libellé trop long est coupé, il n'élargit pas la page. */
+.grid > * { min-width: 0; }
 @media (min-width: 640px) { .grid-2 { grid-template-columns: repeat(2, 1fr); } .grid-3 { grid-template-columns: repeat(3, 1fr); } }
 @media (min-width: 1000px) { .grid-4 { grid-template-columns: repeat(4, 1fr); } }
 
@@ -1300,3 +1302,20 @@ body { overflow-x: clip; }
 .import-check { display: flex; gap: .5rem; align-items: flex-start; }
 .import-check .icon { flex: none; width: 20px; height: 20px; margin-top: 2px; }
 .import-align { display: flex; margin: 1rem 0; }
+
+/* Banques en direct */
+.bank-card { margin-bottom: 1rem; scroll-margin-top: 5rem; }
+.bank-link { padding: .875rem 0; border-top: 1px solid var(--border); }
+.bank-link > p { margin: .25rem 0 0; }
+.bank-link .money-row a { overflow-wrap: anywhere; }
+.bank-form { display: grid; gap: .75rem; margin: .75rem 0 0; }
+.bank-form > .btn { justify-self: start; }
+.bank-form > .money-note { margin: 0; }
+.bank-more { margin-top: .5rem; }
+.bank-more > summary { cursor: pointer; min-height: 2.25rem; display: inline-flex; align-items: center; color: var(--accent-strong); font-weight: 600; }
+.live-badge { display: block; color: var(--success); font-weight: 600; }
+.money-alert + .statement-shortcut { margin-top: .75rem; }
+.live-bar { border-style: solid; }
+.live-bar.has-error { border-color: var(--warning); background: var(--warning-soft); }
+.live-bar > a { flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.live-bar .btn .icon { width: 1.1rem; height: 1.1rem; color: inherit; }

@@ -11,6 +11,7 @@ use App\Models\MoneyTransaction;
 use App\Services\MoneyAlertService;
 use App\Services\MoneyImportService;
 use App\Services\PrivateFiles;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -133,6 +134,7 @@ class TransactionController extends Controller
             'transaction' => $transaction->load(['account', 'category', 'tags', 'attachments']),
             'tagNames' => MoneyTag::query()->whereNull('archived_at')->orderBy('name')->pluck('name'),
             'peer' => $this->peer($transaction),
+            'fromBank' => $this->fromBank($transaction),
             'accountOptions' => MoneyAccount::query()->ordered()->get(),
             'categoryOptions' => $this->categoryOptions(),
         ]);
@@ -140,6 +142,13 @@ class TransactionController extends Controller
 
     public function update(Request $request, MoneyTransaction $transaction): RedirectResponse
     {
+        // Opération de la banque en direct : le montant, la date et le compte sont ceux de la banque.
+        if ($this->fromBank($transaction)) {
+            $request->merge([
+                'type' => $transaction->amount < 0 ? 'expense' : 'income', 'amount' => Money::format(abs($transaction->amount), false),
+                'occurred_on' => $transaction->occurred_on->toDateString(), 'account_id' => $transaction->account_id,
+            ]);
+        }
         $data = $request->validate([
             'category_id' => ['nullable', 'integer', Rule::exists('money_categories', 'id')],
             'label' => ['required', 'string', 'max:160'],
@@ -177,7 +186,8 @@ class TransactionController extends Controller
                 foreach ([$transaction, $this->peer($transaction)] as $row) {
                     $row?->update([
                         'amount' => $row->amount < 0 ? -$amount : $amount,
-                        'occurred_on' => $data['occurred_on'] ?? $row->occurred_on,
+                        // Virement entre deux banques en direct : chaque côté garde sa date.
+                        'occurred_on' => $row->bank_ref !== null ? $row->occurred_on : ($data['occurred_on'] ?? $row->occurred_on),
                         'label' => $data['label'],
                         'notes' => $data['notes'] ?? null,
                     ]);
@@ -277,6 +287,12 @@ class TransactionController extends Controller
         app(MoneyImportService::class)->learnScope($label, $scope);
 
         return $scope;
+    }
+
+    /** Venu de la banque en direct (ou l'autre côté d'un virement qui en vient). */
+    private function fromBank(MoneyTransaction $transaction): bool
+    {
+        return $transaction->bank_ref !== null || $this->peer($transaction)?->bank_ref !== null;
     }
 
     /** L'autre moitié d'un virement. */

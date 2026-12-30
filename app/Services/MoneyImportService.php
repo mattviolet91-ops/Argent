@@ -85,7 +85,7 @@ class MoneyImportService
             $nearby = MoneyTransaction::query()->where('account_id', $account->id)->where('source', '!=', 'import')
                 ->whereDate('occurred_on', '>=', Carbon::parse(min($dates))->subDays(5))
                 ->whereDate('occurred_on', '<=', Carbon::parse(max($dates))->addDays(5))
-                ->get(['id', 'occurred_on', 'amount', 'label', 'source', 'recurring_id', 'category_id']);
+                ->get(['id', 'occurred_on', 'amount', 'label', 'source', 'recurring_id', 'category_id', 'bank_ref']);
         } else {
             $nearby = collect();
         }
@@ -108,7 +108,7 @@ class MoneyImportService
             $extra = [];
             // Même commerçant qu'une dépense fixe prévue ces jours-là, mais à un autre prix.
             if ($status === 'new' && $row['amount'] < 0 && ($keyword = $this->keyword($row['label']))) {
-                $planned = $nearby->first(fn (MoneyTransaction $t) => ! isset($used[$t->id]) && $t->source === 'recurring' && $t->amount < 0
+                $planned = $nearby->first(fn (MoneyTransaction $t) => ! isset($used[$t->id]) && $t->source === 'recurring' && $t->bank_ref === null && $t->amount < 0
                     && $this->sameMerchant($keyword, $recurringKeywords[$t->recurring_id] ?? [])
                     && abs($t->occurred_on->diffInDays(Carbon::parse($row['date']), false)) <= 6
                     && $row['amount'] >= $t->amount * 2 && $row['amount'] <= $t->amount / 2);
@@ -153,11 +153,46 @@ class MoneyImportService
         foreach (MoneyRecurring::query()->whereIn('id', $ids)->get(['id', 'label']) as $recurring) {
             $map[$recurring->id] = array_filter([$this->keyword($recurring->label)]);
         }
-        foreach (MoneyTransaction::query()->whereIn('recurring_id', $ids)->where('source', 'import')->latest('occurred_on')->limit(200)->get(['recurring_id', 'label']) as $t) {
+        foreach (MoneyTransaction::query()->whereIn('recurring_id', $ids)->whereIn('source', ['import', 'banque'])->latest('occurred_on')->limit(200)->get(['recurring_id', 'label']) as $t) {
             $map[$t->recurring_id][] = $this->keyword($t->label);
         }
 
         return array_map(fn ($words) => array_values(array_unique(array_filter($words))), $map);
+    }
+
+    /** Opération de la banque qui ressemble à cette dépense fixe : même commerçant, à un prix proche. */
+    public function isRecurring(string $label, int $amount, MoneyRecurring $recurring): bool
+    {
+        $keyword = $this->keyword($label);
+
+        return $keyword !== null && $amount < 0 && $recurring->amount < 0
+            && $amount >= $recurring->amount * 2 && $amount <= $recurring->amount / 2
+            && $this->sameMerchant($keyword, $this->recurringKeywords([$recurring->id])[$recurring->id] ?? []);
+    }
+
+    /**
+     * Abonnement prélevé à un autre prix : la dépense fixe prend le nouveau. Retourne le changement, null si le prix est le même.
+     *
+     * @return array{id: int, label: string, old: int, new: int, on: string}|null
+     */
+    public function newPrice(?MoneyRecurring $recurring, int $amount): ?array
+    {
+        if (! $recurring || $recurring->amount === $amount) {
+            return null;
+        }
+        $change = ['id' => $recurring->id, 'label' => $recurring->label, 'old' => $recurring->amount, 'new' => $amount, 'on' => today()->toDateString()];
+        $recurring->update(['amount' => $amount]);
+
+        return $change;
+    }
+
+    /** @param  list<array{id: int, label: string, old: int, new: int, on: string}>  $changes */
+    public function rememberPrices(array $changes): void
+    {
+        if ($changes !== []) {
+            $settings = app(Settings::class);
+            $settings->set(['subscriptions.price_changes' => array_slice([...(array) $settings->get('subscriptions.price_changes', []), ...$changes], -20)]);
+        }
     }
 
     /** « netflix com » et « netflix » : même commerçant (même mot-clé, ou même premier mot). */
@@ -192,7 +227,7 @@ class MoneyImportService
      */
     public function guessScope(string $label, ?int $categoryId, MoneyAccount $account, Collection $rules, Collection $categoryScopes): array
     {
-        $normalized = ' '.implode(' ', preg_split('/[^a-z]+/', Str::of($label)->ascii()->lower()->value()) ?: []).' ';
+        $normalized = $this->searchable($label);
         foreach ($rules as $rule) {
             if (str_contains($normalized, ' '.$rule->keyword.' ')) {
                 return [$rule->scope, 'rule'];
@@ -221,14 +256,28 @@ class MoneyImportService
         return MoneyScopeRule::query()->get()->sortByDesc(fn (MoneyScopeRule $rule) => strlen($rule->keyword))->values();
     }
 
-    /** Mot-clé du commerçant : « CB CARREFOUR MARKET 05/10 » → « carrefour market ». */
-    public function keyword(string $label): ?string
+    /** @return list<string> mots utiles du libellé, sans « CB », « PRLV », « de »… ni lettre seule */
+    private function words(string $label): array
     {
-        $words = array_values(array_filter(
+        return array_values(array_filter(
             preg_split('/[^a-z]+/', Str::of($label)->ascii()->lower()->value()) ?: [],
             fn ($word) => strlen($word) >= 2 && ! in_array($word, self::NOISE, true) && ! preg_match('/^x+$/', $word),
         ));
-        $keyword = implode(' ', array_slice($words, 0, 2));
+    }
+
+    /**
+     * Texte où chercher un mot-clé : le libellé entier, puis ses mots utiles. « POINT P PARIS »
+     * retient « point paris », qui ne se lit d'un trait que dans le second.
+     */
+    private function searchable(string $label): string
+    {
+        return ' '.implode(' ', preg_split('/[^a-z]+/', Str::of($label)->ascii()->lower()->value()) ?: []).' | '.implode(' ', $this->words($label)).' ';
+    }
+
+    /** Mot-clé du commerçant : « CB CARREFOUR MARKET 05/10 » → « carrefour market ». */
+    public function keyword(string $label): ?string
+    {
+        $keyword = implode(' ', array_slice($this->words($label), 0, 2));
 
         return strlen($keyword) >= 3 ? substr($keyword, 0, 60) : null;
     }
@@ -236,7 +285,7 @@ class MoneyImportService
     /** @param  Collection<int, MoneyRule>  $rules */
     public function guess(string $label, Collection $rules): ?int
     {
-        $normalized = ' '.implode(' ', preg_split('/[^a-z]+/', Str::of($label)->ascii()->lower()->value()) ?: []).' ';
+        $normalized = $this->searchable($label);
         foreach ($rules as $rule) {
             if (str_contains($normalized, ' '.$rule->keyword.' ')) {
                 return $rule->category_id;

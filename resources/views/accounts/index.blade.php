@@ -3,7 +3,8 @@
 @section('content')
     @include('_nav')
 
-    <div class="action-bar"><a class="btn" href="{{ route('accounts.index', ['ajouter' => 1]) }}#ajouter"><x-icon name="plus" /> Ajouter un compte</a></div>
+    <div class="action-bar"><a class="btn" href="{{ route('accounts.index', ['ajouter' => 1]) }}#ajouter"><x-icon name="plus" /> Ajouter un compte</a>
+        <a class="btn btn-secondary" href="{{ route('banks.index') }}"><x-icon name="bank" /> {{ $live->isEmpty() ? 'Relier ma banque' : 'Banques en direct' }}</a></div>
 
     <div class="grid money-kpis" style="margin-bottom:1rem">
         <div class="card kpi kpi-accent"><span class="label">Patrimoine net</span><span class="value"><x-money-amount :value="$totals['all']" /></span><span class="delta">Perso <x-money-amount :value="$totals['perso']" /> · Pro <x-money-amount :value="$totals['pro']" /></span></div>
@@ -19,7 +20,7 @@
                 <li>
                     <a class="list-item" href="{{ route('accounts.show', $account) }}">
                         <span class="tx-icon" style="background:{{ $account->color ?? '#8A99A6' }}" aria-hidden="true"><x-icon :name="$account->icon()" /></span>
-                        <span class="list-main"><strong>{{ $account->name }}</strong><span class="muted small">{{ $account->kindLabel() }} · {{ $account->scopeLabel() }}</span></span>
+                        <span class="list-main"><strong>{{ $account->name }}</strong><span class="muted small">{{ $account->kindLabel() }} · {{ $account->scopeLabel() }}</span>@if ($live->has($account->id))<span class="live-badge small">En direct{{ $live[$account->id]->last_synced_at ? ' · '.\App\Http\Controllers\BankController::shortWhen($live[$account->id]->last_synced_at) : '' }}</span>@endif</span>
                         <span class="list-meta"><strong><x-money-amount :value="$account->current_balance" /></strong>@if ($account->isDebt())<span class="small muted">à rembourser</span>@endif</span>
                     </a>
                 </li>

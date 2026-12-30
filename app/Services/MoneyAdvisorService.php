@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Http\Controllers\ClassifyController;
 use App\Models\MoneyAccount;
+use App\Models\MoneyBankLink;
 use App\Models\MoneyCategory;
 use App\Models\MoneyCredit;
 use App\Models\MoneyGoal;
@@ -1078,7 +1079,7 @@ class MoneyAdvisorService
     /** Ce qui rend les conseils plus justes : relevés à jour, comptes mixtes classés, qui doit quoi. */
     private function housekeeping(array $f, Collection $advice): void
     {
-        $last = MoneyTransaction::query()->whereIn('source', ['import', 'manual', 'devis'])->whereDate('occurred_on', '<=', today())->max('occurred_on');
+        $last = MoneyTransaction::query()->whereIn('source', ['import', 'banque', 'manual', 'devis'])->whereDate('occurred_on', '<=', today())->max('occurred_on');
         if ($last === null) {
             $this->add($advice, 'start', 'warning', 'Importez vos relevés pour commencer',
                 'Le conseiller a besoin d\'au moins un mois de mouvements pour faire votre bilan.', 'Les conseils viennent de vos vrais chiffres : plus il y a d\'historique (3 mois idéalement), plus ils sont justes.',
@@ -1086,7 +1087,7 @@ class MoneyAdvisorService
 
             return;
         }
-        if (Carbon::parse($last)->lt(today()->subDays(21))) {
+        if (Carbon::parse($last)->lt(today()->subDays(21)) && ! MoneyBankLink::query()->followed()->exists()) {
             $this->add($advice, 'stale', 'info', 'Derniers mouvements le '.Carbon::parse($last)->format('d/m'),
                 'Rien n\'a été importé ou noté depuis : le bilan risque de ne pas refléter la situation actuelle.', 'Un bilan à jour, c\'est un relevé importé chaque mois.',
                 'Importez votre dernier relevé.', null, route('import.create'), 'Mettre un relevé PDF');

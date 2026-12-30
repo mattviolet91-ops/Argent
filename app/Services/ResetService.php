@@ -19,6 +19,7 @@ class ResetService
 {
     /** Tables vidées, dans cet ordre (les lignes liées d'abord). */
     public const TABLES = [
+        'money_bank_links',
         'money_tag_transaction', 'money_attachments', 'money_loan_entries', 'money_people', 'money_purchases',
         'money_credits', 'money_goals', 'money_rules', 'money_scope_rules', 'money_weekly_reports',
         'money_transactions', 'money_recurrings', 'money_tags', 'money_accounts', 'money_categories',
@@ -32,7 +33,7 @@ class ResetService
 
     /** Réglages qui parlent des données effacées. */
     private const SETTINGS = [
-        'advisor.', 'subscriptions.', 'imports.', 'alerts.sent',
+        'advisor.', 'subscriptions.', 'imports.', 'banks.', 'alerts.sent',
         'argent.sync_account_id', 'argent.cash_account_id', 'argent.last_sync_at', 'argent.last_sync',
         'devis.summary', 'devis.last_error', 'devis.last_error_at',
     ];

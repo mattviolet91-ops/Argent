@@ -24,6 +24,9 @@ class MoneyOwnTransfers
 
     private const REFUSED = 'not_transfers';
 
+    /** Sens déjà confirmés (« compte 3 vers compte 2 »). */
+    private const ROUTES = 'transfer_routes';
+
     /** @var Collection<int, array{key: string, out: int, in: int, from: int, to: int, amount: int, date: string}>|null */
     private ?Collection $pairs = null;
 
@@ -40,7 +43,7 @@ class MoneyOwnTransfers
             return $this->pairs;
         }
         $refused = array_flip($this->memory->get(self::REFUSED));
-        $rows = MoneyTransaction::query()->real()->whereIn('source', ['import', 'manual'])->whereNull('claim')
+        $rows = MoneyTransaction::query()->real()->whereIn('source', ['import', 'banque', 'manual'])->whereNull('claim')
             ->where(fn ($q) => $q->where('amount', '>=', self::MIN)->orWhere('amount', '<=', -self::MIN))
             ->whereDate('occurred_on', '>=', today()->subMonthsNoOverflow(13)->startOfMonth())->whereDate('occurred_on', '<=', today())
             ->orderBy('occurred_on')->orderBy('id')->toBase()->get(['id', 'account_id', 'amount', 'occurred_on']);
@@ -84,6 +87,30 @@ class MoneyOwnTransfers
     public function confirm(string $group): int
     {
         $pairs = $this->groups()->get($group)['pairs'] ?? collect();
+        if ($pairs->isNotEmpty()) {
+            $this->memory->add(self::ROUTES, [$group]);
+        }
+
+        return $this->link($pairs);
+    }
+
+    /**
+     * Comptes suivis en direct : un sens de virement déjà confirmé une fois (« myPOS vers Qonto »)
+     * n'est plus redemandé, chaque nouvelle paire venue des deux banques est reliée toute seule.
+     */
+    public function confirmKnownRoutes(): int
+    {
+        $this->pairs = null;
+        $routes = array_flip($this->memory->get(self::ROUTES));
+        $pairs = $routes === [] ? collect() : $this->pairs()->filter(fn ($p) => isset($routes[$p['from'].'_'.$p['to']]));
+        $live = MoneyTransaction::query()->whereIn('id', $pairs->flatMap(fn ($p) => [$p['out'], $p['in']]))->whereNotNull('bank_ref')->pluck('id')->flip();
+
+        return $this->link($pairs->filter(fn ($p) => isset($live[$p['out']], $live[$p['in']])));
+    }
+
+    /** @param  Collection<int, array<string, mixed>>  $pairs */
+    private function link(Collection $pairs): int
+    {
         DB::transaction(function () use ($pairs) {
             foreach ($pairs as $pair) {
                 $link = ['kind' => 'transfer', 'transfer_key' => (string) Str::uuid(), 'category_id' => null, 'scope' => null];

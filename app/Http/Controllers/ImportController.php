@@ -308,10 +308,8 @@ class ImportController extends Controller
                 // Abonnement à un autre prix : il remplace le prélèvement prévu, et la dépense fixe prend le nouveau prix.
                 if ($row['status'] === 'price') {
                     MoneyTransaction::query()->whereKey($row['replaces'])->where('source', 'recurring')->first()?->delete();
-                    $recurring = MoneyRecurring::query()->find($row['recurring_id']);
-                    if ($recurring && $recurring->amount !== $row['amount']) {
-                        $changes[] = ['id' => $recurring->id, 'label' => $recurring->label, 'old' => $recurring->amount, 'new' => $row['amount'], 'on' => today()->toDateString()];
-                        $recurring->update(['amount' => $row['amount']]);
+                    if ($change = $this->importer->newPrice(MoneyRecurring::query()->find($row['recurring_id']), $row['amount'])) {
+                        $changes[] = $change;
                     }
                 }
                 if ($categoryId && $categoryId !== $row['category_id']) {
@@ -334,10 +332,7 @@ class ImportController extends Controller
             $settings->set(['imports.openings' => array_slice([$first => $opening + ['set' => $account->opening_balance]] + (array) $settings->get('imports.openings', []), 0, 10, true)]);
         }
         $this->forget($request);
-        if ($changes !== []) {
-            $settings = app(Settings::class);
-            $settings->set(['subscriptions.price_changes' => array_slice([...(array) $settings->get('subscriptions.price_changes', []), ...$changes], -20)]);
-        }
+        $this->importer->rememberPrices($changes);
         app(MoneyAlertService::class)->check();
         ActivityLogger::log('argent.import', 'Relevé importé dans l\'app Argent ('.$created.' opération(s))');
 

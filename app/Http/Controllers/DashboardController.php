@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ReadsMoneyInput;
 use App\Http\Controllers\Concerns\ResolvesPeriod;
+use App\Models\MoneyBankLink;
 use App\Models\MoneyGoal;
 use App\Models\MoneyPerson;
 use App\Models\MoneyTransaction;
+use App\Services\BankSyncService;
 use App\Services\MoneyAdvisorService;
 use App\Services\MoneyAlertService;
 use App\Services\MoneyStatsService;
@@ -74,6 +76,8 @@ class DashboardController extends Controller
             'trends' => $trends->notable($scope, limit: 3),
             'subscriptions' => $subscriptions->count(),
             'lastStatement' => ($imported = MoneyTransaction::query()->where('source', 'import')->max('created_at')) ? Carbon::parse($imported) : null,
+            'live' => MoneyBankLink::query()->followed()->get(),
+            'bankError' => app(BankSyncService::class)->firstError(),
             'toClassify' => ClassifyController::pending()->count(),
             'advisor' => app(MoneyAdvisorService::class)->report(),
             'people' => $people,

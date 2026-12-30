@@ -36,6 +36,7 @@ final class Nav
                 ['afford', 'Puis-je me le permettre ?', 'help', 'afford'],
             ],
             'Outils' => [
+                ['banks.index', 'Banques en direct', 'bank', 'banks.*'],
                 ['import.create', 'Relevés PDF', 'upload', 'import.*'],
                 ['settings', 'Réglages', 'settings', 'settings*'],
             ],

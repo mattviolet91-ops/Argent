@@ -47,6 +47,15 @@ Route::middleware('auth')->group(function () {
         Route::put('/comptes/{account}', [Controllers\AccountController::class, 'update'])->whereNumber('account')->name('accounts.update');
         Route::delete('/comptes/{account}', [Controllers\AccountController::class, 'destroy'])->whereNumber('account')->name('accounts.destroy');
 
+        Route::get('/banques', [Controllers\BankController::class, 'index'])->name('banks.index');
+        Route::post('/banques/actualiser', [Controllers\BankController::class, 'refresh'])->middleware('throttle:12,1')->name('banks.refresh');
+        Route::post('/banques/especes', [Controllers\BankController::class, 'cash'])->name('banks.cash');
+        Route::post('/banques/{provider}/cle', [Controllers\BankController::class, 'key'])->whereIn('provider', ['qonto', 'mypos'])->middleware('throttle:10,1')->name('banks.key');
+        Route::delete('/banques/{provider}/cle', [Controllers\BankController::class, 'forget'])->whereIn('provider', ['qonto', 'mypos'])->name('banks.forget');
+        Route::post('/banques/comptes/{link}', [Controllers\BankController::class, 'connect'])->whereNumber('link')->middleware('throttle:12,1')->name('banks.connect');
+        Route::put('/banques/comptes/{link}/solde', [Controllers\BankController::class, 'balance'])->whereNumber('link')->name('banks.balance');
+        Route::delete('/banques/comptes/{link}', [Controllers\BankController::class, 'unlink'])->whereNumber('link')->name('banks.unlink');
+
         Route::get('/budgets', [Controllers\CategoryController::class, 'index'])->name('categories.index');
         Route::post('/categories', [Controllers\CategoryController::class, 'store'])->name('categories.store');
         Route::put('/categories/{category}', [Controllers\CategoryController::class, 'update'])->whereNumber('category')->name('categories.update');

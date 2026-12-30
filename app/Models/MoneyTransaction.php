@@ -18,6 +18,7 @@ class MoneyTransaction extends Model
     public const SOURCES = [
         'manual' => 'Saisi',
         'import' => 'Relevé',
+        'banque' => 'Banque en direct',
         'devis' => 'App de devis',
         'recurring' => 'Dépense fixe',
         'loan' => 'Prêt',
@@ -26,7 +27,7 @@ class MoneyTransaction extends Model
     protected $fillable = [
         'account_id', 'occurred_on', 'amount', 'kind', 'category_id', 'label', 'notes',
         'transfer_key', 'source', 'source_ref', 'import_hash', 'recurring_id',
-        'scope', 'claim', 'claim_settled_on', 'claim_key',
+        'scope', 'claim', 'claim_settled_on', 'claim_key', 'bank_ref', 'bank_link_id',
     ];
 
     /** Notes de frais : dépense pro payée avec un compte perso. */
@@ -43,7 +44,13 @@ class MoneyTransaction extends Model
     protected static function booted(): void
     {
         // Mouvement supprimé : ses justificatifs quittent aussi le disque.
-        static::deleting(fn (MoneyTransaction $t) => MoneyAttachment::purgeFor([$t->id]));
+        static::deleting(function (MoneyTransaction $t) {
+            MoneyAttachment::purgeFor([$t->id]);
+            // Supprimé à la main : la banque ne le remettra pas à la prochaine mise à jour.
+            if ($t->bank_ref !== null) {
+                MoneyBankLink::query()->find($t->bank_link_id)?->ignore($t->bank_ref);
+            }
+        });
     }
 
     public function account(): BelongsTo

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\ReadsMoneyInput;
 use App\Http\Controllers\Concerns\SendsPdf;
 use App\Models\MoneyAccount;
+use App\Models\MoneyBankLink;
 use App\Services\ActivityLogger;
 use App\Services\MoneyAlertService;
 use App\Services\MoneyMonthReportService;
@@ -34,6 +35,7 @@ class AccountController extends Controller
         return view('accounts.index', [
             'groups' => $groups,
             'archived' => $accounts->whereNotNull('archived_at'),
+            'live' => MoneyBankLink::query()->followed()->get()->keyBy('account_id'),
             'totals' => [
                 'all' => (int) $active->sum('current_balance'),
                 'courant' => (int) $active->filter(fn ($a) => $a->group() === 'courant')->sum('current_balance'),
@@ -72,6 +74,7 @@ class AccountController extends Controller
 
         return view('accounts.show', [
             'account' => $account,
+            'live' => MoneyBankLink::query()->followed()->firstWhere('account_id', $account->id),
             'balance' => $account->balance(),
             'points' => $points,
             'latest' => $account->transactions()->with('category')->latest('occurred_on')->latest('id')->limit(15)->get(),

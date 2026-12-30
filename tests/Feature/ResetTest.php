@@ -9,6 +9,7 @@ use App\Models\MoneyTransaction;
 use App\Models\MoneyWidgetKey;
 use App\Models\User;
 use App\Services\BackupService;
+use App\Services\Banks\QontoClient;
 use App\Services\DevisClient;
 use App\Services\MoneyLockService;
 use App\Services\MoneySyncService;
@@ -63,6 +64,8 @@ class ResetTest extends TestCase
         $recurring = $this->row('money_recurrings', ['label' => 'Loyer', 'amount' => -50000, 'account_id' => $account->id, 'category_id' => $category, 'next_on' => '2027-01-05']);
         $transaction = MoneyTransaction::query()->create(['account_id' => $account->id, 'occurred_on' => '2026-12-01', 'amount' => -969000, 'kind' => 'expense', 'label' => 'AUCHAN', 'category_id' => $category, 'recurring_id' => $recurring, 'source' => 'import']);
         $this->post(route('attachments.store', $transaction), ['justificatif' => UploadedFile::fake()->image('ticket.jpg')])->assertSessionHasNoErrors();
+        $this->row('money_bank_links', ['provider' => 'qonto', 'external_id' => 'compte-1', 'name' => 'Compte principal', 'account_id' => $account->id]);
+        app(QontoClient::class)->configure('mon-entreprise-1234', 'cle-secrete');
         $tag = $this->row('money_tags', ['name' => 'Dupont']);
         DB::table('money_tag_transaction')->insert(['tag_id' => $tag, 'transaction_id' => $transaction->id]);
         $person = $this->row('money_people', ['name' => 'Paul']);
@@ -123,7 +126,7 @@ class ResetTest extends TestCase
             $this->assertSame([], Storage::disk('local')->allFiles($folder));
         }
         $settings = app(Settings::class);
-        foreach (['advisor.memory', 'advisor.profile', 'subscriptions.dismissed', 'imports.openings', 'alerts.sent', 'devis.summary'] as $key) {
+        foreach (['advisor.memory', 'advisor.profile', 'subscriptions.dismissed', 'imports.openings', 'alerts.sent', 'devis.summary', 'banks.qonto.secret'] as $key) {
             $this->assertNull($settings->get($key), $key);
         }
 

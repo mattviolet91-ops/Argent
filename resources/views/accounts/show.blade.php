@@ -45,9 +45,11 @@
         </div>
     @endif
 
-    @unless ($account->isDebt())
+    @if ($live)
+        <a class="statement-shortcut" href="{{ route('banks.index') }}"><x-icon name="bank" /> <span><strong>En direct de la banque</strong><small>{{ $live->last_synced_at ? 'Mis à jour '.\App\Http\Controllers\BankController::when($live->last_synced_at) : 'Première mise à jour en attente' }}</small></span></a>
+    @elseif (! $account->isDebt())
         <a class="statement-shortcut" href="{{ route('import.create', ['compte' => $account->id]) }}"><x-icon name="upload" /> <span><strong>Mettre un relevé PDF</strong><small>Les opérations de la banque pour ce compte</small></span></a>
-    @endunless
+    @endif
 
     <div class="card">
         <div class="card-head"><h2>Derniers mouvements</h2><a class="small" href="{{ route('transactions.index', ['compte' => $account->id, 'periode' => 'tout']) }}">Tous ({{ $count }})</a></div>

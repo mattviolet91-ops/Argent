@@ -18,6 +18,13 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
 - Ajout rapide (dépense, revenu, virement entre comptes), catégories, budgets
   mensuels, objectifs (épargne, encaissé, gain, plafond de dépenses).
 - Dépenses et revenus fixes notés tout seuls, solde prévu en fin de mois.
+- **Banques en direct** (`/banques`) : Qonto et myPOS reliés avec les clés du propriétaire
+  (tapées dans l'app, gardées chiffrées, jamais réaffichées ; lecture seule). Opérations et
+  soldes mis à jour toutes les 15 minutes (`app:argent-banques`), jamais en double : ligne de
+  relevé, dépense fixe, paiement des devis ou saisie déjà là sont reconnus (montant et date).
+  Paiements par carte en cours comptés puis corrigés, retraits versés au portefeuille
+  d'espèces, virements entre ses deux banques reliés, liaison annulable
+  (`BankSyncService`, `Services/Banks`). myPOS ne donne pas le solde : noté une fois, puis suivi.
 - Import de relevés bancaires PDF (celui envoyé par la banque, même protégé : RC4 ou AES,
   mot de passe à taper s'il y en a un ; mises en page des banques courantes, relevés
   ré-imprimés en PDF), CSV ou OFX, plusieurs d'un coup (doublons écartés, même si les

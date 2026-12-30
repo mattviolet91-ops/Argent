@@ -87,6 +87,13 @@ class MoneySyncService
 
             $gone = MoneyTransaction::query()->where('source', 'devis')->pluck('source_ref', 'id')
                 ->reject(fn ($ref) => isset($seen[$ref]))->keys();
+            // Supprimé des devis mais bien passé à la banque : il reste, comme opération de la banque.
+            foreach (MoneyTransaction::query()->where('source', 'devis')->whereNotNull('bank_ref')->get() as $paid) {
+                if (! isset($seen[$paid->source_ref])) {
+                    $paid->update(['source' => 'banque', 'source_ref' => null]);
+                    $gone = $gone->reject(fn ($id) => $id === $paid->id);
+                }
+            }
             foreach ($gone->chunk(500) as $ids) {
                 MoneyAttachment::purgeFor($ids);
                 $result['removed'] += MoneyTransaction::query()->whereIn('id', $ids)->delete();
@@ -151,6 +158,13 @@ class MoneySyncService
         $values['kind'] = MoneyTransaction::kindFor((int) $values['amount']);
         $transaction = MoneyTransaction::query()->where('source_ref', $ref)->first();
 
+        if (! $transaction && $arrived = $this->arrived($values)) {
+            // Déjà arrivé par la banque en direct : même opération, avec le nom du client en plus.
+            $arrived->update(['source' => 'devis', 'source_ref' => $ref, 'label' => $initial['label'], 'category_id' => $arrived->category_id ?? $initial['category_id']]);
+            $result['updated']++;
+
+            return;
+        }
         if (! $transaction) {
             MoneyTransaction::query()->create($values + $initial + ['source' => 'devis', 'source_ref' => $ref]);
             $result['added']++;
@@ -158,10 +172,29 @@ class MoneySyncService
             return;
         }
 
+        // Reconnu à la banque : compte, date et montant viennent d'elle.
+        if ($transaction->bank_ref !== null) {
+            return;
+        }
         $transaction->fill($values);
         if ($transaction->isDirty()) {
             $transaction->save();
             $result['updated']++;
         }
+    }
+
+    /**
+     * Opération de la banque en direct qui est déjà ce paiement ou ce frais : même montant, à quelques jours.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function arrived(array $values): ?MoneyTransaction
+    {
+        $on = Carbon::parse($values['occurred_on']);
+
+        return MoneyTransaction::query()->real()->whereNotNull('bank_ref')->whereNull('source_ref')->whereIn('source', ['banque', 'import'])
+            ->where('amount', $values['amount'])
+            ->whereDate('occurred_on', '>=', $on->copy()->subDays(BankSyncService::NEAR_QUOTES))->whereDate('occurred_on', '<=', $on->copy()->addDays(BankSyncService::NEAR_QUOTES))
+            ->get()->sortBy(fn (MoneyTransaction $t) => abs($t->occurred_on->diffInDays($on, false)))->first();
     }
 }

@@ -148,10 +148,7 @@ final class CsvStatement
                 continue;
             }
             $label = Str::squish(collect($columns['labels'])->map(fn ($i) => $cells[$i] ?? '')->filter()->unique()->implode(' · '));
-            // Montant répété au bout du libellé (« AUCHAN, -9.69 EUR ») : retiré.
-            if (preg_match('/^(.*\p{L}.*?)[\s,;·\-]+([+\-−]?\s?\d{1,3}(?:[ .,]?\d{3})*[.,]\d{2})\s?(?:EUR|€)$/u', $label, $m) && abs((int) self::amount($m[2])) === abs($amount)) {
-                $label = trim($m[1]);
-            }
+            $label = self::withoutAmount($label, $amount);
             // Ligne de solde, pas une opération.
             if (preg_match('/^(ancien |nouveau )?solde\b/i', $label)) {
                 continue;
@@ -408,6 +405,13 @@ final class CsvStatement
             'c', 'credit', 'cr', 'crdt', '+', 'entree', 'recette', 'in' => 1,
             default => null,
         };
+    }
+
+    /** Montant répété au bout du libellé (« AUCHAN, -9.69 EUR ») : retiré. */
+    public static function withoutAmount(string $label, int $amount): string
+    {
+        return preg_match('/^(.*\p{L}.*?)[\s,;·\-]+([+\-−]?\s?\d{1,3}(?:[ .,]?\d{3})*[.,]\d{2})\s?(?:EUR|€)$/u', $label, $m) && abs((int) self::amount($m[2])) === abs($amount)
+            ? trim($m[1]) : $label;
     }
 
     /** Date d'une cellule, avec ou sans heure : 05/10/2026, 2026-10-05T12:00Z, 5 oct. 2026, Oct 5, 2026… */
