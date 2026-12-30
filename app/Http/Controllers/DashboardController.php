@@ -9,6 +9,7 @@ use App\Models\MoneyGoal;
 use App\Models\MoneyPerson;
 use App\Models\MoneyTransaction;
 use App\Services\BankSyncService;
+use App\Services\IncomeAdvisor;
 use App\Services\MoneyAdvisorService;
 use App\Services\MoneyAlertService;
 use App\Services\MoneyStatsService;
@@ -80,6 +81,8 @@ class DashboardController extends Controller
             'bankError' => app(BankSyncService::class)->firstError(),
             'toClassify' => ClassifyController::pending()->count(),
             'advisor' => app(MoneyAdvisorService::class)->report(),
+            // Le conseil d'une rentrée de la semaine.
+            'income' => ($given = app(IncomeAdvisor::class)->history()->first()) && $given['on'] >= today()->subDays(7)->toDateString() ? $given : null,
             'people' => $people,
             'owedToMe' => (int) $people->sum(fn (MoneyPerson $p) => max(0, $p->balance())),
             'iOwe' => (int) $people->sum(fn (MoneyPerson $p) => max(0, -$p->balance())),

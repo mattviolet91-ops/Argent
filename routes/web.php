@@ -80,6 +80,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/fixes/abonnements', [Controllers\RecurringController::class, 'adopt'])->name('recurrings.adopt');
         Route::post('/fixes/abonnements/ignorer', [Controllers\RecurringController::class, 'dismiss'])->name('recurrings.dismiss');
 
+        Route::get('/ou-va-l-argent', Controllers\SpendingController::class)->name('spending');
         Route::get('/tendances', Controllers\TrendController::class)->name('trends');
         Route::get('/calendrier', Controllers\CalendarController::class)->name('calendar');
 

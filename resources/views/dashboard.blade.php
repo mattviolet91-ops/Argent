@@ -53,6 +53,10 @@
         </a>
     @endif
 
+    @if ($income)
+        <a class="statement-shortcut" href="{{ route('spending') }}"><x-icon name="arrow-down" /> <span><strong><span class="m-amt">+{{ Money::rounded($income['amount']) }}</span> reçus : quoi en faire ?</strong><small>{!! \App\Services\IncomeAdvisor::sentence($income, fn (int $cents) => '<span class="m-amt">'.e(Money::rounded($cents)).'</span>') !!}</small></span></a>
+    @endif
+
     @if ($subscriptions)
         <a class="alert alert-info money-alert" href="{{ route('recurrings.index') }}#abonnements">
             <strong>{{ $subscriptions }} abonnement{{ $subscriptions > 1 ? 's' : '' }} repéré{{ $subscriptions > 1 ? 's' : '' }}</strong> dans vos relevés : {{ $subscriptions > 1 ? 'les ' : 'l\'' }}ajouter aux Fixes ?

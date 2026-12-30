@@ -67,6 +67,12 @@ envoie chaque lundi les paiements reçus et les frais des chantiers.
 - Notes de frais : dépense pro payée avec un compte perso, comptée en pro, suivie
   jusqu'au virement de remboursement.
 - Hausse de prix d'un abonnement repérée à l'import du relevé (les Fixes suivent).
+- Où va l'argent : à chaque rentrée (banque en direct, app de devis, saisie, relevé), une
+  notification dit quoi en faire (garder sur le compte pro, se verser, mettre de côté) et
+  où part l'argent ; la page donne le détail, toutes les dépenses par catégorie
+  (essentiel, envies, activité) comparées à d'habitude, et où faire des économies.
+  Une seule fois par rentrée, jamais pour un virement entre ses comptes ; la nuit, la
+  notification attend 8 h 30. Sans montant sur l'écran verrouillé, sauf réglage contraire.
 - Conseiller : bilan de santé financière noté sur 100 (épargne de précaution, taux
   d'épargne, endettement, découvert à venir, dépenses, activité pro), plan d'action des
   3 priorités et conseils chiffrés comme chez un conseiller (6 mois d'épargne pour un

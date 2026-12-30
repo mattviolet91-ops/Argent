@@ -99,6 +99,9 @@ class MoneyAlertService
         if (! $this->lock->isConfigured()) {
             return 0;
         }
+        // Une rentrée d'argent : son conseil. Un souci dans ce calcul ne bloque jamais l'ajout d'un mouvement.
+        rescue(fn () => app(IncomeAdvisor::class)->check());
+
         $month = today()->format('Y-m');
         $current = $this->current();
         // Objectif atteint : toujours signalé (ce n'est pas une alerte). Alertes et rappels : selon les réglages.

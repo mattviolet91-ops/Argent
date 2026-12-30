@@ -139,7 +139,7 @@ class MoneyTrendService
     }
 
     /** « Restaurants, sorties » → « restaurants, sorties » (mais « URSSAF » reste en capitales). */
-    private static function lower(string $name): string
+    public static function lower(string $name): string
     {
         $second = mb_substr($name, 1, 1);
 

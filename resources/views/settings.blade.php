@@ -60,6 +60,7 @@
         <h3 style="margin-top:1.25rem">Notifications</h3>
         <label class="check"><input type="checkbox" name="weekly_push" value="1" @checked($weeklyPush)> <span>Me prévenir quand le bilan de la semaine est prêt</span></label>
         <h3 style="margin-top:1.25rem">Alertes</h3>
+        <label class="check" style="margin-bottom:.5rem"><input type="checkbox" name="alerts_income" value="1" @checked($alertsIncome)> <span>À chaque rentrée d'argent : quoi en faire, et le point sur mes dépenses <span class="muted small">(la nuit, elle attend 8 h)</span></span></label>
         <label class="check"><input type="checkbox" name="alerts_enabled" value="1" @checked($alertsEnabled)> <span>Me prévenir quand un budget du mois est dépassé, ou qu'un compte passe sous son seuil <span class="muted small">(seuil à régler sur chaque compte)</span></span></label>
         <label class="check" style="margin-top:.5rem"><input type="checkbox" name="alerts_budget_warning" value="1" @checked($alertsBudgetWarning)> <span>Aussi quand un budget atteint 80 %</span></label>
         <label class="check" style="margin-top:.5rem"><input type="checkbox" name="alerts_reminders" value="1" @checked($alertsReminders)> <span>Rappels : une garantie se termine dans le mois, un remboursement est attendu</span></label>

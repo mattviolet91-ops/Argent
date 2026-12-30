@@ -29,6 +29,7 @@ final class Nav
             ],
             'Analyses' => [
                 ['advisor', 'Conseiller', 'bulb', 'advisor*'],
+                ['spending', 'Où va l\'argent', 'swap', 'spending'],
                 ['trends', 'Tendances', 'trend', 'trends'],
                 ['reports.index', 'Bilans', 'book', 'reports.*'],
                 ['wealth', 'Patrimoine', 'bank', 'wealth'],

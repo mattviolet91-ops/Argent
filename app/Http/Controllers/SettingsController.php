@@ -60,6 +60,7 @@ class SettingsController extends Controller
             'lockOnLeave' => $this->lock->locksOnLeave(),
             'alertsBudgetWarning' => (bool) $this->settings->get('alerts.budget_warning', true),
             'alertsReminders' => (bool) $this->settings->get('alerts.reminders', true),
+            'alertsIncome' => (bool) $this->settings->get('alerts.income', true),
             'resetCounts' => [
                 'comptes' => MoneyAccount::query()->count(),
                 'mouvements' => MoneyTransaction::query()->count(),
@@ -86,6 +87,7 @@ class SettingsController extends Controller
             'argent.lock_on_leave' => $request->boolean('lock_on_leave'),
             'alerts.budget_warning' => $request->boolean('alerts_budget_warning'),
             'alerts.reminders' => $request->boolean('alerts_reminders'),
+            'alerts.income' => $request->boolean('alerts_income'),
         ]);
         $this->lock->unlock($request);
 
