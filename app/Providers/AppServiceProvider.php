@@ -6,6 +6,8 @@ use App\Models\MoneyAccount;
 use App\Models\MoneyCategory;
 use App\Models\MoneyTag;
 use App\Services\Settings;
+use App\Support\SqliteConnection;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -15,6 +17,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // Une seule lecture des réglages, partagée : un service n'écrase pas ce qu'un autre vient d'écrire.
         $this->app->singleton(Settings::class);
+
+        // Deux écritures au même instant : la seconde attend, au lieu d'afficher une erreur.
+        Connection::resolverFor('sqlite', fn ($pdo, $database, $prefix, $config) => new SqliteConnection($pdo, $database, $prefix, $config));
     }
 
     public function boot(): void

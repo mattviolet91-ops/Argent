@@ -42,7 +42,8 @@ return [
             'busy_timeout' => 5000,
             'journal_mode' => 'wal',
             'synchronous' => 'normal',
-            'transaction_mode' => 'DEFERRED',
+            // L'écriture est réservée dès le début (avant PHP 8.4 : App\Support\SqliteConnection).
+            'transaction_mode' => 'IMMEDIATE',
         ],
 
         'mysql' => [
